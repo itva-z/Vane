@@ -269,7 +269,7 @@ onUnmounted(() => {
         </div>
         <div>
           <div class="brand-name">Vane</div>
-          <div class="brand-caption">下一代轻量代理</div>
+          <div class="brand-caption">安全 · 快速 · 高效</div>
         </div>
       </div>
 
