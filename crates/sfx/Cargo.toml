@@ -1,0 +1,18 @@
+[package]
+name = "vane-sfx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vane 单文件分发包的自解压外壳"
+
+[[bin]]
+name = "vane-sfx"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

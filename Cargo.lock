@@ -4978,6 +4978,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vane-sfx"
+version = "0.9.1"
+dependencies = [
+ "anyhow",
+ "sha2",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "vane-storage"
 version = "0.9.1"
 dependencies = [

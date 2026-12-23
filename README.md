@@ -100,6 +100,8 @@ scripts\package.cmd
 
 发版时需把 ZIP 与同名 `.sha256` 一起上传到 GitHub Releases：设置页的「检查更新」按这两份资产做校验与安装。
 
+只想分发一个文件时，执行 `scripts\make-sfx.ps1`，产出内含整包的单文件 exe；运行后会解压到 `%LOCALAPPDATA%\Vane\app\<哈希>` 并启动。
+
 ## 普通权限启动修复
 
 构建目录若带 Low Mandatory Level 标签，EXE 会以低完整性运行，表现为日志拒绝访问、数据库只读或 WebView2 初始化失败（`0x800700AA`）。应用检测到会弹窗询问是否以管理员身份修复（一次 UAC）。也可手动执行：

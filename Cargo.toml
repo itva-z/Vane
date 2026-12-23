@@ -5,6 +5,7 @@ members = [
     "crates/storage",
     "crates/core-manager",
     "crates/app",
+    "crates/sfx",
 ]
 
 [workspace.package]

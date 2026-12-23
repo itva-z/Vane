@@ -129,3 +129,18 @@ Get-FileHash .\Vane-0.2.1-win-x64-20261105-110320.zip -Algorithm SHA256
 目标机器需预装 WebView2 Runtime；解压后若带 Low Integrity 标签导致启动异常，先运行 `scripts/repair-launch.ps1 -Executable .\Vane.exe`。
 
 发版时 ZIP 与 `.sha256` 必须同时上传：应用内「检查更新」按这两个资产名称匹配，缺任一项时拒绝安装。
+
+## 单文件分发
+
+交付一个可执行文件时，用外壳把整包编译进 exe：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-sfx.ps1
+```
+
+子命令默认取 `dist/` 下最新的 `Vane-*-win-x64-*.zip`，产出同名 `.exe`（约 38MB）。运行后：
+
+1. 解压到 `%LOCALAPPDATA%\Vane\app\<内容哈希>`（同一份包重复运行命中已有目录，不再解压）；
+2. 启动该目录下的 `Vane.exe`。
+
+外壳以静态 CRT 构建，除系统 DLL 外不依赖其他文件，因此只需分发这一个 exe。后续自更新会替换 `%LOCALAPPDATA%\Vane\app\*` 下的实例。

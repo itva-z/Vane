@@ -4,6 +4,12 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### Added
+
+- **单文件分发**：`scripts/make-sfx.ps1` 把便携包编译进一个自解压 exe（静态 CRT，无外部 DLL）。运行后解压到 `%LOCALAPPDATA%\Vane\app\<内容哈希>` 并启动，同一份包重复运行不重复解压。
+
 ## [0.9.1] - 2026-12-23
 
 ### Changed
