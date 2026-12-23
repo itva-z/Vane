@@ -22,20 +22,9 @@ pub struct AppUpdateDto {
 }
 
 pub async fn check_inner(state: &AppState) -> AppUpdateDto {
-    let client = match http_client(state).await {
-        Ok(client) => client,
-        Err(error) => {
-            return AppUpdateDto {
-                current: CURRENT_VERSION.to_string(),
-                latest: None,
-                available: false,
-                page: None,
-                error: Some(error.message),
-            };
-        }
-    };
-    match vane_core_manager::app_update::latest(&client, CURRENT_VERSION).await {
-        Ok(Some(release)) => AppUpdateDto {
+    let routes = routes(state).await;
+    match find_release(&routes).await {
+        Ok(Some((release, _))) => AppUpdateDto {
             current: CURRENT_VERSION.to_string(),
             latest: Some(release.version),
             available: true,
@@ -60,17 +49,35 @@ pub async fn check_inner(state: &AppState) -> AppUpdateDto {
 }
 
 pub async fn install_inner(state: &AppState, app: &tauri::AppHandle) -> CommandResult<String> {
-    let client = http_client(state).await?;
-    let release = vane_core_manager::app_update::latest(&client, CURRENT_VERSION)
+    let routes = routes(state).await;
+    let (release, start) = find_release(&routes)
         .await
         .map_err(|error| CommandError::from_anyhow("APP_UPDATE_FAILED", &error))?
         .ok_or_else(|| CommandError::new("APP_UPDATE_FAILED", "当前已是最新版本"))?;
     let install_dir = install_dir()?;
     ensure_writable(&install_dir)?;
     let staging_root = staging_root();
-    let staged = vane_core_manager::app_update::stage(&client, &release, &staging_root)
-        .await
-        .map_err(|error| CommandError::from_anyhow("APP_UPDATE_FAILED", &error))?;
+
+    let mut staged = None;
+    let mut last: Option<anyhow::Error> = None;
+    for offset in 0..routes.len() {
+        let route = &routes[(start + offset) % routes.len()];
+        match vane_core_manager::app_update::stage(&route.client, &release, &staging_root).await {
+            Ok(path) => {
+                tracing::info!("更新包已就绪（经 {}）", route.label);
+                staged = Some(path);
+                break;
+            }
+            Err(error) => {
+                tracing::warn!("更新包下载经 {} 失败: {error:#}", route.label);
+                last = Some(error);
+            }
+        }
+    }
+    let staged = staged.ok_or_else(|| match last {
+        Some(error) => CommandError::from_anyhow("APP_UPDATE_FAILED", &error),
+        None => CommandError::new("APP_UPDATE_FAILED", "没有可用的下载路由"),
+    })?;
 
     let log_path = staging_root.join("update.log");
     let script = update_script::render(&Plan {
@@ -98,18 +105,57 @@ pub async fn install_inner(state: &AppState, app: &tauri::AppHandle) -> CommandR
     ))
 }
 
-/// 更新请求在代理运行时走本地 mixed 端口：本机网络下直连 GitHub 对象存储不稳定。
-async fn http_client(state: &AppState) -> CommandResult<reqwest::Client> {
-    let port = match super::proxy_status_inner(state).await {
-        Ok(status) if status.active => Some(status.port),
+/// 更新请求的路由候选：应用自身代理 → 系统代理 → 直连。
+struct Route {
+    label: String,
+    client: reqwest::Client,
+}
+
+async fn routes(state: &AppState) -> Vec<Route> {
+    let own_port = match super::proxy_status_inner(state).await {
+        Ok(status) if status.running => Some(status.port),
         _ => None,
     };
+    let system_proxy = super::read_system_proxy_cached(state)
+        .ok()
+        .filter(|proxy| proxy.enable && !proxy.host.is_empty() && proxy.port != 0)
+        .map(|proxy| format!("{}:{}", proxy.host, proxy.port));
+    let mut routes = Vec::new();
+    for url in vane_core_manager::app_update::route_plan(own_port, system_proxy) {
+        match client_for(&url) {
+            Ok(client) => routes.push(Route { label: url, client }),
+            Err(error) => tracing::warn!("更新路由 {} 不可用: {}", url, error.message),
+        }
+    }
+    routes
+}
+
+async fn find_release(
+    routes: &[Route],
+) -> anyhow::Result<Option<(vane_core_manager::app_update::Release, usize)>> {
+    let mut last = None;
+    for (index, route) in routes.iter().enumerate() {
+        match vane_core_manager::app_update::latest(&route.client, CURRENT_VERSION).await {
+            Ok(release) => {
+                tracing::info!("更新检查经 {}", route.label);
+                return Ok(release.map(|release| (release, index)));
+            }
+            Err(error) => {
+                tracing::warn!("更新检查经 {} 失败: {error:#}", route.label);
+                last = Some(error);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("没有可用的更新路由")))
+}
+
+fn client_for(route: &str) -> CommandResult<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .read_timeout(std::time::Duration::from_secs(60))
         .user_agent("Vane-updater");
-    if let Some(port) = port {
-        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).map_err(|error| {
+    if route != "direct" {
+        let proxy = reqwest::Proxy::all(route).map_err(|error| {
             CommandError::from_anyhow("APP_UPDATE_FAILED", &anyhow::Error::new(error))
         })?;
         builder = builder.proxy(proxy);

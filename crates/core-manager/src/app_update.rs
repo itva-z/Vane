@@ -52,6 +52,30 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
+/// 更新请求的路由候选：应用自身代理 → 系统代理 → 直连，去重并保持优先级。
+pub fn route_plan(own_port: Option<u16>, system_proxy: Option<String>) -> Vec<String> {
+    const DIRECT: &str = "direct";
+    let mut routes = Vec::new();
+    if let Some(port) = own_port {
+        routes.push(format!("http://127.0.0.1:{port}"));
+    }
+    if let Some(raw) = system_proxy {
+        let raw = raw.trim();
+        if !raw.is_empty() {
+            let url = if raw.contains("://") {
+                raw.to_string()
+            } else {
+                format!("http://{raw}")
+            };
+            if url != DIRECT && !routes.contains(&url) {
+                routes.push(url);
+            }
+        }
+    }
+    routes.push(DIRECT.to_string());
+    routes
+}
+
 /// 从 release 资产中挑选 win-x64 便携包（名称须为 `Vane-<版本>-win-x64-*.zip`）。
 pub fn pick_package(assets: &[(String, String)]) -> Result<(String, String)> {
     assets
@@ -191,6 +215,24 @@ mod tests {
         assert!(is_newer("0.8.10", "0.8.9"));
         assert!(!is_newer("0.8.2", "0.8.2"));
         assert!(!is_newer("garbage", "0.8.2"));
+    }
+
+    #[test]
+    fn route_plan_prefers_own_proxy_then_system_then_direct() {
+        assert_eq!(
+            route_plan(Some(7890), Some("127.0.0.1:2080".into())),
+            vec!["http://127.0.0.1:7890", "http://127.0.0.1:2080", "direct"]
+        );
+        assert_eq!(
+            route_plan(Some(7890), Some("http://127.0.0.1:7890".into())),
+            vec!["http://127.0.0.1:7890", "direct"],
+            "同一代理不得重复"
+        );
+        assert_eq!(route_plan(None, None), vec!["direct"]);
+        assert_eq!(
+            route_plan(None, Some("  127.0.0.1:1080 ".into())),
+            vec!["http://127.0.0.1:1080", "direct"]
+        );
     }
 
     #[test]
