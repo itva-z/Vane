@@ -1,0 +1,240 @@
+/* ==========================================================================
+   设置页 (Settings macOS / Fluent Grouped Rows)
+   ========================================================================== */
+
+.settings-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 900px;
+}
+
+.set-group {
+  overflow: hidden;
+  padding: 0;
+  border-radius: var(--radius-lg);
+}
+
+.group-header {
+  padding: 18px 20px 8px;
+  background: var(--bg-card);
+}
+
+.group-header h3 {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.group-header p {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-top: 3px;
+}
+
+.group-header-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  transition: background var(--transition-fast);
+}
+
+.set-row:last-child {
+  border-bottom: none;
+}
+
+/* 原型设置页是「说明 + 控件」的简洁分组行，不额外占用图标列 */
+.set-row > .set-icon {
+  display: none;
+}
+
+.set-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  flex-shrink: 0;
+  transition: all var(--transition-fast);
+}
+
+.set-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.set-icon.blue {
+  color: var(--mac-blue);
+  background: var(--mac-blue-subtle);
+  box-shadow: 0 0 10px rgba(37, 99, 235, 0.15);
+}
+.set-icon.purple {
+  color: var(--mac-purple);
+  background: var(--mac-purple-subtle);
+  box-shadow: 0 0 10px rgba(139, 92, 246, 0.15);
+}
+.set-icon.green {
+  color: var(--mac-green);
+  background: var(--mac-green-subtle);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.15);
+}
+.set-icon.orange {
+  color: var(--mac-orange);
+  background: var(--mac-orange-subtle);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.15);
+}
+
+.set-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.set-copy b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.set-copy span {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  line-height: 1.4;
+}
+
+.option-button.active {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-segmented);
+}
+
+.port-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mono-input {
+  width: 82px !important;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.actions-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.font-mini {
+  font-size: 11px;
+}
+
+.update-report-row {
+  background: var(--bg-card-secondary);
+}
+
+.update-report-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.primary-button.mini {
+  padding: 3px 10px;
+  font-size: 11px;
+}
+
+.advanced-panel {
+  padding: 16px 20px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-card-secondary);
+}
+
+.rule-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rule-form select {
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+}
+
+.rule-form input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.rule-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rule-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+.rule-list li:last-child {
+  border-bottom: none;
+}
+
+.rule-kind {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  width: 96px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+}
+
+.rule-value {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+
+.empty-rules {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  padding: 10px 0;
+}
+
+.footer-actions {
+  display: flex;
+  gap: 8px;
+}

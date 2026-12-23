@@ -1,0 +1,27 @@
+# 内核与运行产物
+kernels/
+Vane.exe
+Vane.exe.WebView2/
+WebView2Loader.dll
+*.log
+data/
+
+# 构建产物
+/target
+/dist/
+dist/
+dist-tauri/
+Vane-runtime/
+node_modules/
+crates/app/ui/dist/
+crates/app/gen/
+
+# 本地工具/会话目录
+# 构建期注入的订阅预置（含关键词与订阅地址，不得入库）
+presets.local.json
+VANE_PRESET_FILE
+.pi/
+.workbuddy/
+.tmp-*/
+# DPAPI / 凭据往返测试等临时目录（注意与上面的 .tmp-* 前缀不同）
+.tmp/

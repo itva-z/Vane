@@ -1,0 +1,552 @@
+/* ==========================================================================
+   Nodes Management Page
+   ========================================================================== */
+
+.import-card {
+  padding: 16px 18px;
+  margin-bottom: var(--sp-4);
+  border-style: dashed;
+  background: var(--bg-card-secondary);
+}
+
+.import-card textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 10px 12px;
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.sub-extra {
+  margin-top: 12px;
+}
+
+.sub-extra summary {
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.sub-extra .form-grid {
+  margin-top: 12px;
+}
+
+.form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.node-table-card {
+  overflow: hidden;
+}
+
+.table-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px 10px;
+}
+
+.table-title strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+
+
+.search-box {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--bg-card-secondary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  transition: all var(--transition-fast);
+}
+
+.search-box:focus-within {
+  border-color: var(--mac-blue);
+  box-shadow: 0 0 0 3px var(--mac-blue-soft);
+  background: var(--bg-card);
+}
+
+.search-box svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.search-box input {
+  padding: 6px 0;
+  border: none;
+  background: transparent;
+  box-shadow: none !important;
+  font-size: 12px;
+  width: 100%;
+}
+
+.filter-pills-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+}
+
+.filter-top-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.filter-quick-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  margin-left: auto;
+}
+
+.nodes-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+}
+
+.nodes-view-toggle .icon-button {
+  width: 26px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+}
+
+.nodes-view-toggle .icon-button.active {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
+}
+
+.nodes-view-toggle .icon-button.subtle:hover {
+  color: var(--text-primary);
+}
+
+.filter-pills-group {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pills-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.pill-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  width: 32px;
+  flex-shrink: 0;
+}
+
+.pills-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pill-btn {
+  background: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.pill-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+
+.pill-btn.active {
+  background: var(--mac-blue);
+  border-color: var(--mac-blue);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 2px 6px var(--mac-blue-soft);
+}
+
+.node-cell-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.node-flag-icon {
+  font-size: 20px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.node-name-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.node-name-group strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nodes-filter-count {
+  margin: -8px 0 12px;
+  font-size: 12px;
+}
+
+.node-source-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.node-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.node-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card-secondary);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.node-card-item:hover {
+  border-color: var(--border-default);
+  background: var(--bg-hover);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+.node-card-item:focus-visible {
+  outline: 2px solid var(--mac-blue);
+  outline-offset: 2px;
+}
+
+.node-card-item.node-selected {
+  border-color: var(--mac-blue);
+  background: var(--mac-blue-subtle);
+  box-shadow: 0 0 0 1px var(--mac-blue), 0 4px 12px var(--mac-blue-soft);
+}
+
+.node-card-item.node-selected:hover {
+  border-color: var(--mac-blue);
+  box-shadow: 0 0 0 1px var(--mac-blue), 0 6px 16px var(--mac-blue-soft);
+}
+
+.node-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.node-card-del {
+  flex-shrink: 0;
+  opacity: 0.5;
+  transition: opacity var(--transition-fast);
+}
+
+.node-card-item:hover .node-card-del,
+.node-card-item:focus-within .node-card-del {
+  opacity: 1;
+}
+
+.node-card-item.node-pending {
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.node-card-item.node-unavailable {
+  opacity: 0.58;
+  cursor: default;
+}
+
+.node-card-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.node-card-item-head .node-cell-lead {
+  min-width: 0;
+  flex: 1;
+}
+
+.node-card-item-head .icon-button {
+  flex-shrink: 0;
+}
+
+.node-card-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.node-card-item-server {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.node-cards-empty,
+.node-cards-grid > .nodes-more {
+  grid-column: 1 / -1;
+}
+
+.data-table td.mono {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ping-badge {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  /* 延迟是「数字 + 单位」：绝不能在二者之间折行（三位数延迟在窄表格里就会断）。 */
+  white-space: nowrap;
+}
+
+.ping-badge.ping-fast,
+.ping-badge.ping-medium,
+.ping-badge.ping-slow,
+.ping-badge.ping-unreachable {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  opacity: 1;
+}
+
+.ping-badge.ping-fast {
+  color: var(--text-green);
+  background: var(--mac-green-subtle);
+}
+
+.ping-badge.ping-medium {
+  color: var(--text-cyan);
+  background: var(--mac-cyan-subtle);
+}
+
+.ping-badge.ping-slow {
+  color: var(--text-orange);
+  background: var(--mac-orange-subtle);
+}
+
+.ping-badge.ping-unreachable {
+  color: var(--text-red);
+  background: var(--mac-red-subtle);
+}
+
+
+
+
+
+
+
+
+
+
+/* Data Table (macOS TableView Style) */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  /* 固定布局：名称列吃剩余空间并截断，长名称不再把后列挤出可视区。
+     min-width 保证极窄窗口下名称列不被压没，改由 table-scroll 横向滚动。 */
+  min-width: 720px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.data-table th:nth-child(2) { width: 110px; }
+.data-table th:nth-child(3) { width: 170px; }
+/* 延迟列：84px 减去左右内边距（36px）只剩 48px，「100 ms」刚好放不下会折行；
+   96px 能容下「1000 ms」这类四位数，固定布局下也不会挤到下一列。 */
+.data-table th:nth-child(4) { width: 96px; }
+.data-table th:nth-child(5) { width: 92px; }
+.data-table th:nth-child(6) { width: 60px; }
+
+.data-table th {
+  padding: 8px 18px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-card-secondary);
+}
+
+.table-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: inherit;
+  font: inherit;
+}
+.table-sort-button:hover {
+  color: var(--text-primary);
+}
+
+.data-table td {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.data-table tr:last-child td {
+  border-bottom: none;
+}
+
+.node-choice {
+  transition: background var(--transition-fast), transform var(--transition-fast);
+}
+
+.node-choice:not([aria-disabled="true"]):hover td {
+  background: var(--bg-hover);
+}
+
+.node-choice.node-selected td {
+  background: var(--mac-blue-subtle) !important;
+}
+
+.node-choice.node-selected td:first-child {
+  box-shadow: inset 3.5px 0 0 var(--mac-blue);
+}
+
+.node-choice.node-selected td:first-child strong {
+  color: var(--mac-blue);
+}
+
+.data-table td:first-child strong {
+  font-size: 13px;
+  font-weight: 600;
+  display: block;
+  color: var(--text-primary);
+}
+
+.data-table td:first-child small {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  display: block;
+  margin-top: 1px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  user-select: text;
+}
+
+/* 通用弱化文本（计数、提示、许可等元信息） */
+.muted {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+
+
+.empty-state {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--text-tertiary);
+}
+
+.empty-state span {
+  font-size: 24px;
+  display: block;
+  margin-bottom: 6px;
+}
+
+.empty-state strong {
+  font-size: 13px;
+  color: var(--text-primary);
+  display: block;
+}
+
+.empty-state small {
+  font-size: 12px;
+  margin-top: 3px;
+  display: block;
+}
+
+.empty-state.large {
+  padding: 52px 24px;
+}
+
+.empty-state .secondary-button {
+  margin-top: 14px;
+}

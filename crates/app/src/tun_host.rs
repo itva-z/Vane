@@ -1,0 +1,609 @@
+//! TUN 提权助手：内核需要管理员权限时，由独立的高完整性进程托管内核，
+//! 界面进程保持在普通权限 —— 用户授权后界面不重启，连接状态也不丢。
+//!
+//! # 通道
+//!
+//! 界面进程在 `127.0.0.1` 上监听一个随机端口，提权助手带随机口令连上来；
+//! 双方用「一行一条 JSON」的帧协议通信。用回环 TCP 而不是命名管道，是因为
+//! Windows 管道在「客户端极快应答」时会丢读唤醒（读取永远挂着），TCP 没有这个坑。
+//!
+//! # 生命周期
+//!
+//! 助手只在需要时通过 UAC 拉起，随界面进程一起结束：连接读到 EOF 就杀掉托管的
+//! 内核并退出，不留孤儿 mihomo 占着端口或虚拟网卡。
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::net::TcpListener;
+use tokio::sync::{oneshot, Mutex};
+use vane_core_manager::ProcessHost;
+
+/// 启动内核（含内核自身 ~800ms 观察期）的超时。
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+const STOP_TIMEOUT: Duration = Duration::from_secs(8);
+/// 状态查询要快：`proxy_status` 每 2 秒轮询一次，不能把界面拖住。
+const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
+/// 等待助手连上通道的上限（UAC 弹窗已经点完了，正常是几十毫秒）。
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 通道上的一帧消息：请求（有 `cmd`）、应答（有 `id` + `ok`）或事件（有 `event`）。
+#[derive(Serialize, Deserialize, Default)]
+struct Frame {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cmd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    running: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    event: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hello: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    args: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    line: Option<String>,
+}
+
+// ---------- 界面进程侧 ----------
+
+/// TUN 提权助手客户端（界面进程持有）。
+pub struct TunHost {
+    port: u16,
+    token: String,
+    /// 未开始监听前由这里持有；`start_server` 之后交给 tokio。
+    listener: StdMutex<Option<std::net::TcpListener>>,
+    connected: AtomicBool,
+    server_started: AtomicBool,
+    next_id: AtomicU64,
+    writer: Mutex<Option<OwnedWriteHalf>>,
+    pending: StdMutex<HashMap<u64, oneshot::Sender<Frame>>>,
+    /// 串行化 UAC：连点两次开关不应弹两个授权框。
+    spawn_lock: Mutex<()>,
+}
+
+impl TunHost {
+    pub fn new() -> Arc<Self> {
+        // 端口随进程生命周期持有：先绑定再拉助手，避免"授权完了端口没起来"。
+        let (listener, port) = match std::net::TcpListener::bind(("127.0.0.1", 0)) {
+            Ok(listener) => {
+                let port = listener.local_addr().map(|addr| addr.port()).unwrap_or(0);
+                (Some(listener), port)
+            }
+            Err(error) => {
+                tracing::error!("创建 TUN 提权通道失败: {error}");
+                (None, 0)
+            }
+        };
+        Arc::new(Self {
+            port,
+            token: format!("{}{}", nonce(), nonce()),
+            listener: StdMutex::new(listener),
+            connected: AtomicBool::new(false),
+            server_started: AtomicBool::new(false),
+            next_id: AtomicU64::new(1),
+            writer: Mutex::new(None),
+            pending: StdMutex::new(HashMap::new()),
+            spawn_lock: Mutex::new(()),
+        })
+    }
+
+    /// 助手是否已就绪（已连上且未断开）。
+    pub fn is_ready(&self) -> bool {
+        self.connected.load(Ordering::SeqCst)
+    }
+
+    /// 确保护手就绪：没连上就弹一次 UAC 拉起助手，已连上直接返回。
+    ///
+    /// 用户取消授权时返回可读错误，调用方据此提示；不会留下半开状态。
+    pub async fn ensure_ready(self: &Arc<Self>) -> Result<(), String> {
+        if self.is_ready() {
+            return Ok(());
+        }
+        let _guard = self.spawn_lock.lock().await;
+        if self.is_ready() {
+            return Ok(());
+        }
+        if !self.server_started.load(Ordering::SeqCst) {
+            self.start_server()?;
+        }
+        let exe = std::env::current_exe().map_err(|e| format!("无法定位程序路径: {e}"))?;
+        let exe = exe.to_string_lossy().into_owned();
+        let args = format!("--tun-host --port={} --token={}", self.port, self.token);
+        // UAC 是阻塞调用：放到阻塞线程池，别占住异步工作线程。
+        let launched =
+            tokio::task::spawn_blocking(move || crate::native_integrity::run_as_admin(&exe, &args))
+                .await
+                .map_err(|e| format!("提权任务失败: {e}"))??;
+        if !launched {
+            return Err("已取消管理员授权，虚拟网卡未开启".into());
+        }
+        let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+        while tokio::time::Instant::now() < deadline {
+            if self.is_ready() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err("管理员授权已通过，但提权通道没有建立；请重试".into())
+    }
+
+    /// 通知助手退出（应用关闭时调用；连接断开也会触发同样的清理）。
+    pub async fn shutdown(&self) {
+        if self.is_ready() {
+            let _ = self.call("quit", STOP_TIMEOUT, |_| {}).await;
+        }
+    }
+
+    fn start_server(self: &Arc<Self>) -> Result<(), String> {
+        let listener = self
+            .listener
+            .lock()
+            .map_err(|_| "提权通道状态异常".to_string())?
+            .take()
+            .ok_or_else(|| "提权通道未初始化，请重启应用".to_string())?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("初始化提权通道失败: {e}"))?;
+        let listener =
+            TcpListener::from_std(listener).map_err(|e| format!("初始化提权通道失败: {e}"))?;
+        self.server_started.store(true, Ordering::SeqCst);
+        let host = Arc::clone(self);
+        tauri::async_runtime::spawn(async move { host.serve(listener).await });
+        Ok(())
+    }
+
+    /// 监听循环：接受助手连接 → 校验口令 → 读消息，断开后继续等下一次连接。
+    async fn serve(self: Arc<Self>, listener: TcpListener) {
+        loop {
+            let stream = match listener.accept().await {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    tracing::warn!("接受提权助手连接失败: {error}");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+            };
+            let _ = stream.set_nodelay(true);
+            let (read_half, write_half) = stream.into_split();
+            let mut lines = BufReader::new(read_half).lines();
+            // 本机其他进程也能连到 127.0.0.1，靠口令区分谁是助手。
+            let hello = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await;
+            let accepted =
+                matches!(hello, Ok(Ok(Some(ref line))) if handshake_ok(line, &self.token));
+            if !accepted {
+                tracing::warn!("忽略无法识别的本地连接");
+                continue;
+            }
+            *self.writer.lock().await = Some(write_half);
+            self.connected.store(true, Ordering::SeqCst);
+            tracing::info!("TUN 提权助手已就绪");
+            self.read_frames(lines).await;
+            self.connected.store(false, Ordering::SeqCst);
+            *self.writer.lock().await = None;
+            self.fail_pending("提权助手已断开");
+            tracing::warn!("TUN 提权助手连接已断开");
+        }
+    }
+
+    async fn read_frames(
+        &self,
+        mut lines: tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
+    ) {
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(frame) = serde_json::from_str::<Frame>(&line) else {
+                tracing::debug!("无法解析提权助手消息: {line}");
+                continue;
+            };
+            if let Some(id) = frame.id {
+                let waiter = self
+                    .pending
+                    .lock()
+                    .map(|mut map| map.remove(&id))
+                    .ok()
+                    .flatten();
+                if let Some(tx) = waiter {
+                    let _ = tx.send(frame);
+                }
+                continue;
+            }
+            match frame.event.as_deref() {
+                // 内核输出转发到主程序日志，排障时与普通模式一致。
+                Some("log") => {
+                    tracing::info!(target: "kernel", "{}", frame.line.unwrap_or_default())
+                }
+                Some(other) => tracing::info!(target: "tun-host", "{other}"),
+                None => {}
+            }
+        }
+    }
+
+    fn fail_pending(&self, reason: &str) {
+        let Ok(mut map) = self.pending.lock() else {
+            return;
+        };
+        for (_, tx) in map.drain() {
+            let _ = tx.send(Frame {
+                ok: Some(false),
+                error: Some(reason.to_string()),
+                ..Default::default()
+            });
+        }
+    }
+
+    async fn call(
+        &self,
+        cmd: &str,
+        timeout: Duration,
+        fill: impl FnOnce(&mut Frame),
+    ) -> Result<Frame, String> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut map) = self.pending.lock() {
+            map.insert(id, tx);
+        }
+        let write = async {
+            let mut frame = Frame {
+                id: Some(id),
+                cmd: Some(cmd.to_string()),
+                ..Default::default()
+            };
+            fill(&mut frame);
+            let mut line = serde_json::to_string(&frame).map_err(|e| e.to_string())?;
+            line.push('\n');
+            let mut guard = self.writer.lock().await;
+            let Some(writer) = guard.as_mut() else {
+                return Err("提权助手未连接".to_string());
+            };
+            writer
+                .write_all(line.as_bytes())
+                .await
+                .map_err(|e| format!("发送命令失败: {e}"))?;
+            writer
+                .flush()
+                .await
+                .map_err(|e| format!("发送命令失败: {e}"))?;
+            Ok(())
+        };
+        if let Err(error) = write.await {
+            if let Ok(mut map) = self.pending.lock() {
+                map.remove(&id);
+            }
+            return Err(error);
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(frame)) => {
+                if frame.ok == Some(true) {
+                    Ok(frame)
+                } else {
+                    Err(frame
+                        .error
+                        .unwrap_or_else(|| "提权助手返回失败".to_string()))
+                }
+            }
+            Ok(Err(_)) => Err("提权助手已断开".to_string()),
+            Err(_) => {
+                if let Ok(mut map) = self.pending.lock() {
+                    map.remove(&id);
+                }
+                Err(format!("提权助手无响应（{cmd}）"))
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ProcessHost for TunHost {
+    async fn start(&self, bin: &Path, args: &[String]) -> anyhow::Result<u32> {
+        let bin = bin.to_string_lossy().into_owned();
+        let args = args.to_vec();
+        let frame = self
+            .call("start", START_TIMEOUT, move |f| {
+                f.bin = Some(bin);
+                f.args = Some(args);
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        frame
+            .pid
+            .ok_or_else(|| anyhow::anyhow!("提权助手没有返回进程号"))
+    }
+
+    async fn stop(&self) {
+        if !self.is_ready() {
+            return;
+        }
+        if let Err(error) = self.call("stop", STOP_TIMEOUT, |_| {}).await {
+            tracing::warn!("停止托管内核失败: {error}");
+        }
+    }
+
+    async fn running(&self) -> bool {
+        if !self.is_ready() {
+            return false;
+        }
+        matches!(
+            self.call("status", STATUS_TIMEOUT, |_| {}).await,
+            Ok(frame) if frame.running == Some(true)
+        )
+    }
+}
+
+fn handshake_ok(line: &str, token: &str) -> bool {
+    serde_json::from_str::<Frame>(line)
+        .map(|frame| frame.hello.as_deref() == Some(token))
+        .unwrap_or(false)
+}
+
+fn nonce() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::getrandom(&mut bytes).is_err() {
+        // 只用来防止外部猜到端口，退化到时间戳也够用。
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or_default();
+        let pid = std::process::id() as u64;
+        bytes[..8].copy_from_slice(&nanos.to_le_bytes());
+        bytes[8..].copy_from_slice(&pid.to_le_bytes());
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ---------- 提权助手进程侧 ----------
+
+/// 若命令行要求作为提权助手运行，则跑完助手循环并返回 true（调用方直接退出）。
+pub fn run_helper_if_requested() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    if !args.iter().any(|arg| arg == "--tun-host") {
+        return false;
+    }
+    let port = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--port="))
+        .and_then(|value| value.parse::<u16>().ok());
+    let token = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--token="))
+        .map(|value| value.to_string());
+    let (Some(port), Some(token)) = (port, token) else {
+        eprintln!("Vane 提权助手缺少 --port / --token 参数");
+        return true;
+    };
+    if let Err(error) = helper_main(port, &token) {
+        eprintln!("Vane 提权助手退出: {error}");
+    }
+    true
+}
+
+/// 助手主循环：阻塞式读写连接（此处没有 tokio 运行时，也不需要）。
+fn helper_main(port: u16, token: &str) -> Result<(), String> {
+    let stream = connect(port)?;
+    let _ = stream.set_nodelay(true);
+    let read_stream = stream
+        .try_clone()
+        .map_err(|e| format!("复制连接句柄失败: {e}"))?;
+    let writer = Arc::new(StdMutex::new(stream));
+    {
+        let hello = serde_json::to_string(&Frame {
+            hello: Some(token.to_string()),
+            ..Default::default()
+        })
+        .map_err(|e| e.to_string())?;
+        let mut handle = writer.lock().map_err(|_| "连接状态异常".to_string())?;
+        handle
+            .write_all(format!("{hello}\n").as_bytes())
+            .and_then(|()| handle.flush())
+            .map_err(|e| format!("握手失败: {e}"))?;
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel::<Frame>();
+    let sink = Arc::clone(&writer);
+    std::thread::spawn(move || {
+        for frame in rx {
+            let Ok(mut line) = serde_json::to_string(&frame) else {
+                continue;
+            };
+            line.push('\n');
+            let Ok(mut handle) = sink.lock() else { break };
+            if handle
+                .write_all(line.as_bytes())
+                .and_then(|()| handle.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+
+    let mut child: Option<std::process::Child> = None;
+    let mut lines = std::io::BufReader::new(read_stream).lines();
+    // 读到 EOF（界面进程退出 / 连接断开）或读失败就收尾，不留孤儿内核。
+    while let Some(Ok(line)) = lines.next() {
+        let Ok(frame) = serde_json::from_str::<Frame>(&line) else {
+            continue;
+        };
+        let id = frame.id.unwrap_or_default();
+        match frame.cmd.as_deref() {
+            Some("start") => {
+                kill(&mut child);
+                match spawn_kernel(&frame, &tx) {
+                    Ok((spawned, pid)) => {
+                        child = Some(spawned);
+                        let _ = tx.send(Frame {
+                            id: Some(id),
+                            ok: Some(true),
+                            pid: Some(pid),
+                            ..Default::default()
+                        });
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Frame {
+                            id: Some(id),
+                            ok: Some(false),
+                            error: Some(error),
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+            Some("stop") => {
+                kill(&mut child);
+                let _ = tx.send(Frame {
+                    id: Some(id),
+                    ok: Some(true),
+                    ..Default::default()
+                });
+            }
+            Some("status") => {
+                let running = match child.as_mut() {
+                    Some(process) => matches!(process.try_wait(), Ok(None)),
+                    None => false,
+                };
+                let _ = tx.send(Frame {
+                    id: Some(id),
+                    ok: Some(true),
+                    running: Some(running),
+                    ..Default::default()
+                });
+            }
+            Some("quit") => {
+                let _ = tx.send(Frame {
+                    id: Some(id),
+                    ok: Some(true),
+                    ..Default::default()
+                });
+                break;
+            }
+            _ => {}
+        }
+    }
+    kill(&mut child);
+    Ok(())
+}
+
+fn connect(port: u16) -> Result<std::net::TcpStream, String> {
+    let mut last = String::new();
+    for _ in 0..50 {
+        match std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => {
+                last = error.to_string();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    Err(format!("连接 Vane 主程序失败（{last}）"))
+}
+
+fn kill(child: &mut Option<std::process::Child>) {
+    if let Some(mut process) = child.take() {
+        let _ = process.kill();
+        let _ = process.wait();
+    }
+}
+
+fn spawn_kernel(
+    frame: &Frame,
+    tx: &std::sync::mpsc::Sender<Frame>,
+) -> Result<(std::process::Child, u32), String> {
+    let bin = frame.bin.clone().ok_or("缺少内核路径")?;
+    let path = PathBuf::from(&bin);
+    // 助手是提权进程，只能当内核宿主，不能被当成任意程序启动器。
+    if !trusted_kernel(&path) {
+        return Err(format!("拒绝启动非内核程序: {bin}"));
+    }
+    let mut cmd = std::process::Command::new(&path);
+    cmd.args(frame.args.clone().unwrap_or_default());
+    // 与主程序保持一致：工作目录固定到内核目录，避免从用户可写目录加载同名 DLL。
+    if let Some(dir) = path.parent() {
+        if dir.is_dir() {
+            cmd.current_dir(dir);
+        }
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("启动内核失败: {e}"))?;
+    let pid = child.id();
+    if let Some(out) = child.stdout.take() {
+        forward_logs(out, tx.clone());
+    }
+    if let Some(err) = child.stderr.take() {
+        forward_logs(err, tx.clone());
+    }
+    Ok((child, pid))
+}
+
+/// 只允许内核目录里的 mihomo：`<程序目录>\kernels\...`（开发布局下内核在仓库根目录，
+/// 因此同时接受程序目录的各级祖先下的 `kernels/`）。
+fn trusted_kernel(path: &Path) -> bool {
+    if !path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("mihomo.exe"))
+    {
+        return false;
+    }
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) else {
+        return false;
+    };
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    let bin = path.to_string_lossy().to_lowercase();
+    let mut roots: Vec<PathBuf> = vec![dir.join("kernels")];
+    let mut cursor = Some(dir);
+    while let Some(current) = cursor {
+        roots.push(current.join("kernels"));
+        cursor = current.parent();
+    }
+    roots.iter().any(|root| {
+        let root = root.to_string_lossy().to_lowercase();
+        bin.starts_with(&format!("{root}\\"))
+    })
+}
+
+fn forward_logs<R>(reader: R, tx: std::sync::mpsc::Sender<Frame>)
+where
+    R: std::io::Read + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let lines = std::io::BufReader::new(reader).lines();
+        for line in lines {
+            let Ok(line) = line else { break };
+            let frame = Frame {
+                event: Some("log".into()),
+                line: Some(line),
+                ..Default::default()
+            };
+            if tx.send(frame).is_err() {
+                break;
+            }
+        }
+    });
+}

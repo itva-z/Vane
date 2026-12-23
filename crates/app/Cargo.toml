@@ -1,0 +1,53 @@
+[package]
+name = "vane-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vane 桌面外壳：Tauri 2 + Vue 3 + WebView2"
+
+[lib]
+name = "vane_app_lib"
+crate-type = ["lib"]
+# Windows 测试程序无法独立加载 WebView2 动态库。
+test = false
+doctest = false
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[[bin]]
+name = "vane-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+vane-config-ir.workspace = true
+vane-storage.workspace = true
+vane-core-manager.workspace = true
+tauri = { workspace = true, features = ["tray-icon"] }
+tauri-plugin-single-instance.workspace = true
+tauri-plugin-dialog.workspace = true
+sysproxy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+regex = "1"
+if-addrs.workspace = true
+reqwest.workspace = true
+zip.workspace = true
+getrandom = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[dev-dependencies]
+tempfile = "3"

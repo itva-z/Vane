@@ -1,0 +1,979 @@
+/* ==========================================================================
+   Diagnostics Page (Mac Console Style)
+   ========================================================================== */
+
+
+
+
+
+
+
+
+
+
+
+
+
+.export-path {
+  padding: 8px 20px;
+  background: var(--bg-card-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  user-select: text;
+}
+
+
+/* ==========================================================================
+   诊断页
+   ========================================================================== */
+
+.diag-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+
+
+.diag-card {
+  padding: 18px 20px;
+}
+
+.page-view > .diag-card {
+  margin-bottom: 16px;
+}
+
+.route-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.route-form input:first-child {
+  flex: 1;
+}
+
+.route-form input[type="number"] {
+  width: 88px;
+}
+
+.route-hint {
+  margin-top: 12px;
+}
+
+/* Verdict Box */
+.route-verdict-box {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-card-secondary);
+  border: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: all var(--transition-fast);
+}
+
+.route-verdict-box.verdict-direct {
+  border-left: 4px solid var(--mac-green);
+  background: var(--mac-green-subtle);
+}
+.route-verdict-box.verdict-proxy {
+  border-left: 4px solid var(--mac-blue);
+  background: var(--mac-blue-subtle);
+}
+.route-verdict-box.verdict-reject {
+  border-left: 4px solid var(--mac-red);
+  background: var(--mac-red-subtle);
+}
+
+.verdict-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.verdict-direct .verdict-header {
+  color: var(--text-green);
+}
+.verdict-proxy .verdict-header {
+  color: var(--mac-blue);
+}
+.verdict-reject .verdict-header {
+  color: var(--text-red);
+}
+
+.verdict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.verdict-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.v-label {
+  color: var(--text-tertiary);
+  width: 60px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+}
+
+.v-value {
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.pulse-indicator {
+  font-size: 11px;
+  color: var(--text-green);
+  font-weight: 500;
+}
+
+.empty-state-mini {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-tertiary);
+}
+.empty-state-mini span {
+  font-size: 24px;
+  display: block;
+  margin-bottom: 6px;
+}
+.empty-state-mini p {
+  font-size: 12px;
+}
+
+/* Terminal Console Layout */
+/* 整卡就是终端：深色模式保持黑底，浅色模式跟页面表面走 */
+.terminal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  margin-bottom: 16px;
+  overflow: hidden;
+  background: var(--term-bg);
+  border: 1px solid var(--term-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--term-shadow);
+}
+
+/* 标题栏与原型一致：单行 36px，左侧标题 + 右侧「级别 / 复制 / 导出」 */
+.terminal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 36px;
+  padding: 6px 14px;
+  background: var(--term-bar);
+  border-bottom: 1px solid var(--term-line);
+}
+
+/* 终端次级工具栏：模块、采集级别、目录、刷新，与标题栏分层 */
+.terminal-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  row-gap: 6px;
+  padding: 8px 14px;
+  background: var(--term-tools);
+  border-bottom: 1px solid var(--term-line);
+}
+
+.terminal-count {
+  margin-left: auto;
+  font-size: 11.5px;
+}
+
+.terminal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--term-title);
+}
+
+.terminal-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  row-gap: 6px;
+}
+
+.terminal-level-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  /* 标签不许换行/被压缩成一字一行 */
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.terminal-level-select label {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.terminal-level-select select {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  background: var(--term-control);
+  border: 1px solid var(--term-control-border);
+  border-radius: var(--radius-sm);
+  color: var(--term-control-text);
+  min-width: 88px;
+}
+
+.terminal-card .terminal-level-select {
+  color: var(--term-dim);
+}
+
+.terminal-card .secondary-button,
+.terminal-card .text-button {
+  background: var(--term-control);
+  border-color: var(--term-control-border);
+  color: var(--term-control-text);
+}
+
+.terminal-card .secondary-button:hover:not(:disabled),
+.terminal-card .text-button:hover:not(:disabled) {
+  background: var(--term-control-hover);
+  color: var(--term-title);
+}
+
+.terminal-card .muted {
+  color: var(--term-muted);
+}
+
+.terminal-card .export-path {
+  padding: 10px 14px 0;
+  color: var(--term-dim);
+}
+
+.terminal-card .diagnostic-error {
+  margin: 10px 14px 0;
+}
+
+.terminal-card .code-summary {
+  padding: 10px 14px 0;
+}
+
+.terminal-card .code-summary-label {
+  color: var(--term-muted);
+}
+
+.terminal-card .code-chip {
+  background: var(--term-control);
+  border-color: var(--term-control-border);
+  color: var(--term-title);
+}
+
+.terminal-card .code-chip:hover {
+  background: var(--term-control-hover);
+}
+
+.terminal-card .code-chip.is-active {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #f87171;
+}
+
+.secondary-button.mini {
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+.terminal-screen {
+  background: var(--term-bg);
+  border: none;
+  border-radius: 0;
+  padding: 12px 16px;
+  min-height: 210px;
+  max-height: 420px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  user-select: text;
+}
+
+.terminal-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.term-time {
+  color: var(--term-muted);
+  flex-shrink: 0;
+}
+
+.term-lvl {
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.lvl-info .term-lvl {
+  color: var(--term-info);
+}
+.lvl-warn .term-lvl {
+  color: var(--term-warn);
+}
+.lvl-err .term-lvl {
+  color: var(--term-err);
+}
+.lvl-debug .term-lvl {
+  color: var(--term-debug);
+}
+
+.term-target {
+  color: var(--term-dim);
+  flex-shrink: 0;
+}
+
+.term-msg {
+  margin: 0;
+  color: var(--term-text);
+  white-space: pre-wrap;
+  word-break: break-all;
+  flex: 1 1 100%;
+  padding-left: 12px;
+}
+
+.empty-terminal {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--term-muted);
+}
+.empty-terminal span {
+  font-size: 20px;
+  display: block;
+  margin-bottom: 6px;
+  font-family: var(--font-mono);
+}
+
+
+
+
+
+
+
+
+
+
+
+.site-log-list {
+  max-height: 320px;
+  overflow-y: auto;
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.site-log-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  border-bottom: none;
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  font-size: 12px;
+}
+
+.site-log-line .tag {
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+}
+
+.site-log-line time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.site-host {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary);
+}
+
+/* 域名/IP 本体才参与省略：状态点不能因长域名被截掉 */
+.site-host-text {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 连接状态点：绿=仍建立中，灰=已关闭 */
+.site-live-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-quaternary);
+  opacity: 0.7;
+}
+
+.site-live-dot.is-live {
+  background: var(--mac-green);
+  opacity: 1;
+  box-shadow: 0 0 5px var(--mac-green-glow);
+}
+
+.site-outbound {
+  font-size: 11px;
+  color: var(--text-secondary);
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+
+/* ==========================================================================
+   诊断页三个观测量：生效配置 / 候选池 / 出口与带宽
+   视觉语言对齐原型：小标签 + mono 数值 + 柔和底色块，不用边框堆层次。
+   ========================================================================== */
+
+/* 卡片标题右侧：状态胶囊 + 动作按钮 */
+.diag-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.diag-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-segmented);
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.diag-state-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-quaternary);
+}
+
+.diag-state-pill.is-live {
+  color: var(--text-green);
+  background: var(--mac-green-subtle);
+}
+
+.diag-state-pill.is-live::before {
+  background: var(--mac-green);
+}
+
+.diag-state-pill.is-warn {
+  color: var(--text-orange);
+  background: var(--mac-orange-subtle);
+}
+
+.diag-state-pill.is-warn::before {
+  background: var(--mac-orange);
+}
+
+/* 未连接 / 还没读到数据时的说明：一行字，不留大块空白 */
+.diag-placeholder {
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+/* 指标四宫格（端口 / 规则 / 节点 / 策略组） */
+.diag-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.diag-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.diag-metric-label {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.diag-metric-value {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diag-metric-value small {
+  margin-left: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+/* 键值行：标签定宽，值可折行 */
+.diag-kv {
+  display: flex;
+  flex-direction: column;
+}
+
+.diag-kv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 2px;
+  font-size: 12px;
+  border-bottom: 1px dashed var(--border-subtle);
+}
+
+.diag-kv-row:last-child {
+  border-bottom: none;
+}
+
+.diag-kv-key {
+  width: 66px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.diag-kv-val {
+  min-width: 0;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.diag-kv-val.mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.diag-kv-hint {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--text-quaternary);
+}
+
+.diag-kv-tag {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--mac-blue-subtle);
+  color: var(--mac-blue);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* YAML 原文查看器：默认收起，展开后带关键词过滤 */
+.config-viewer {
+  margin-top: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card-secondary);
+  overflow: hidden;
+}
+
+.config-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+}
+
+.config-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.config-toggle:hover {
+  color: var(--text-primary);
+}
+
+.config-toggle svg {
+  transition: transform var(--transition-fast);
+}
+
+.config-viewer.is-open .config-toggle svg {
+  transform: rotate(90deg);
+}
+
+.config-toggle .muted,
+.config-bar .muted {
+  font-size: 11px;
+}
+
+.config-filter {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  border-radius: var(--radius-sm);
+}
+
+.config-hits {
+  flex-shrink: 0;
+}
+
+.config-copy {
+  margin-left: auto;
+}
+
+.runtime-config-body {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-control);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre;
+  tab-size: 2;
+  user-select: text;
+}
+
+/* 候选池：每行 = 序号 + 名称 + 延迟条 + 延迟胶囊 + 状态 */
+.pool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pool-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card-secondary);
+  min-width: 0;
+}
+
+.pool-item.is-current {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: var(--mac-green-subtle);
+}
+
+.pool-item.is-dead {
+  opacity: 0.6;
+}
+
+.pool-index {
+  width: 14px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-quaternary);
+  text-align: right;
+}
+
+.pool-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.pool-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pool-bar-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-segmented);
+  overflow: hidden;
+}
+
+.pool-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--mac-green);
+  transition: width var(--transition-normal);
+}
+
+.pool-bar.medium {
+  background: var(--mac-cyan);
+}
+
+.pool-bar.slow {
+  background: var(--mac-orange);
+}
+
+.pool-bar.failed {
+  background: var(--mac-red);
+}
+
+.pool-bar.idle {
+  background: var(--text-quaternary);
+}
+
+.pool-item .ping-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 52px;
+  white-space: nowrap;
+}
+
+.pool-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-segmented);
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.pool-badge.is-current {
+  background: var(--mac-green-subtle);
+  color: var(--text-green);
+}
+
+.pool-badge.is-dead {
+  background: var(--mac-red-subtle);
+  color: var(--text-red);
+}
+
+/* 手动目标 ≠ 实际出口：故障切换过，必须显式说明 */
+.pool-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  background: var(--mac-orange-subtle);
+  color: var(--text-orange);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.pool-alert svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.pool-alert b {
+  font-weight: 600;
+}
+
+.pool-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.pool-summary b {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pool-loaded {
+  margin-left: auto;
+  color: var(--text-quaternary);
+}
+
+/* 切换时间线 */
+.pool-history {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pool-history summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.pool-history summary:focus-visible {
+  outline: 2px solid var(--mac-blue);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.pool-history-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.pool-history-list li {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pool-meta {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.pool-candidates {
+  flex-basis: 100%;
+  margin-top: 2px;
+}
+
+.pool-candidates summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.pool-candidate-list {
+  margin: 4px 0 0;
+  padding: 0 0 0 14px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pool-candidate-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* 日志按错误码聚合：贴在终端工具栏下面，不另起一块 */
+.code-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.code-summary-label {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  margin-right: 2px;
+}
+
+.code-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-card-secondary);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.code-chip:hover {
+  background: var(--bg-hover);
+}
+
+.code-chip:focus-visible {
+  outline: 2px solid var(--mac-blue);
+  outline-offset: 2px;
+}
+
+.code-chip.is-active {
+  border-color: var(--mac-red-border);
+  background: var(--mac-red-subtle);
+  color: var(--text-red);
+}
+
+.code-chip.is-clear {
+  font-family: var(--font-sans);
+  color: var(--text-tertiary);
+}
+
+.code-chip-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.code-chip-name {
+  font-weight: 600;
+}

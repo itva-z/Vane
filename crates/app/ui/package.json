@@ -1,0 +1,28 @@
+{
+  "name": "vane-ui",
+  "private": true,
+  "version": "0.8.2",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "eslint .",
+    "build": "npm run typecheck && vite build",
+    "build:fast": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-vue": "^10.12.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.72.1",
+    "vite": "^6.0.0",
+    "vue-tsc": "3.3.14"
+  }
+}

@@ -1,0 +1,524 @@
+/* ==========================================================================
+   Subscriptions Page
+   ========================================================================== */
+
+.add-sub-card {
+  padding: 18px 22px;
+  margin-bottom: var(--sp-4);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.form-grid label > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.form-grid em {
+  font-style: normal;
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.form-grid .wide {
+  grid-column: span 2;
+}
+
+
+
+/* 订阅下载路线徽标：点击在「直连 / 经代理」之间切换 */
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  border: 0.5px solid var(--border-default);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.7;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.meta-chip:hover:not(:disabled) {
+  color: var(--text-secondary);
+  border-color: var(--border-strong);
+}
+
+.meta-chip.on {
+  color: var(--text-green);
+  border-color: var(--mac-green-glow);
+  background: var(--mac-green-subtle);
+}
+
+.meta-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 添加订阅表单里的复选项（经代理下载） */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--mac-blue);
+  cursor: pointer;
+}
+
+.check-row em {
+  font-style: normal;
+  color: var(--text-tertiary);
+  margin-left: 6px;
+}
+
+/* 订阅卡片列表：宽窗口 1 行 2 列，卡片窄于 340px 时自动降为单列 */
+.subs-grid-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.subs-grid-list > .empty-state {
+  grid-column: 1 / -1;
+}
+
+.sub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.sub-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card);
+}
+
+/* 已停用：整卡降权，一眼看出不参与自动更新 */
+.sub-card.is-off {
+  opacity: 0.66;
+  background: var(--bg-card-secondary);
+}
+
+.sub-card.is-off:hover,
+.sub-card.is-off:focus-within {
+  opacity: 0.92;
+}
+
+/* 更新失败：红色描边提示，不用读文字也能发现 */
+.sub-card.is-error {
+  border-color: var(--mac-red-border);
+}
+
+/* 首行：图标 + 名称/状态/打码地址 + 启停开关 */
+.sub-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sub-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sub-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--mac-blue-subtle);
+  border: 1px solid var(--mac-blue-soft);
+  color: var(--mac-blue);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.sub-logo.is-off {
+  background: var(--bg-segmented);
+  color: var(--text-tertiary);
+  box-shadow: none;
+}
+
+.sub-identity-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.sub-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sub-title-row strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sub-title-row .status-label {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.sub-title-row .status-label i {
+  width: 5px;
+  height: 5px;
+}
+
+.sub-url-line {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+/* 失败提示：一句话 + 就地重试 */
+.sub-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  font-size: 11.5px;
+}
+
+.sub-alert > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub-alert.is-warn {
+  background: var(--mac-orange-subtle);
+  color: var(--text-orange);
+}
+
+.sub-alert.is-bad {
+  background: var(--mac-red-subtle);
+  color: var(--text-red);
+}
+
+.sub-alert .text-button {
+  flex-shrink: 0;
+  color: inherit;
+  font-size: 11.5px;
+}
+
+/* 流量区 */
+.sub-traffic {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card-secondary);
+}
+
+.sub-traffic-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.sub-traffic-meta strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sub-traffic-meta em {
+  font-style: normal;
+  color: var(--text-tertiary);
+}
+
+.sub-traffic-meta .is-muted {
+  color: var(--text-quaternary);
+}
+
+.sub-traffic-left {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.sub-traffic-left.good {
+  color: var(--text-green);
+}
+.sub-traffic-left.warn {
+  color: var(--text-orange);
+}
+.sub-traffic-left.danger {
+  color: var(--text-red);
+}
+
+.sub-traffic-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+.sub-traffic-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sub-traffic-fill.good {
+  background: linear-gradient(90deg, #10b981, #06b6d4);
+}
+.sub-traffic-fill.warn {
+  background: linear-gradient(90deg, #f59e0b, #d97706);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.4);
+}
+.sub-traffic-fill.danger {
+  background: linear-gradient(90deg, #ef4444, #dc2626);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.4);
+}
+
+/* 关键指标 2×2 */
+.sub-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+}
+
+.sub-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sub-stat-label {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+
+.sub-stat-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* 底部动作：同步 + 配置展开 */
+.sub-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sub-sync-btn {
+  padding: 4px 11px;
+  font-size: 12px;
+}
+
+.sub-config-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--mac-blue);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.sub-config-toggle:hover {
+  background: var(--mac-blue-subtle);
+}
+
+.sub-config-toggle > svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--transition-fast);
+}
+
+.sub-config-toggle > svg.is-expanded {
+  transform: rotate(180deg);
+}
+
+/* 展开区：低频配置与危险操作 */
+.sub-config {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sub-config-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11.5px;
+}
+
+.sub-config-label {
+  flex-shrink: 0;
+  width: 30px;
+  color: var(--text-tertiary);
+}
+
+.sub-config-url {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  user-select: text;
+}
+
+.sub-config-row .icon-button {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.sub-config-row .icon-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.sub-config-hint {
+  color: var(--text-tertiary);
+}
+
+.sub-config-row .text-button {
+  font-size: 11.5px;
+}
+
+.sub-clash-badge {
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-segmented);
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sub-clash-badge.is-on {
+  background: var(--mac-blue-subtle);
+  color: var(--mac-blue);
+}
+
+.sub-config-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-tertiary);
+}
+
+.sub-config-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sub-config-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.sub-config-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.sub-config-actions .secondary-button {
+  padding: 4px 11px;
+  font-size: 12px;
+}
+
+.danger-text {
+  color: var(--text-red) !important;
+}

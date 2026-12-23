@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # tauri-build 补丁：生成的 schema 写到 target/，不污染工作区（否则会落进 crates/app/gen）
+  VANE_GEN_DIR: ${{ github.workspace }}\target\gen-schemas
+  # 前端由独立步骤构建，cargo 阶段不再重复跑 npm（补丁支持此开关）
+  VANE_SKIP_UI_BUILD: "1"
+  # 与 scripts/dev-env.sh 保持一致：GNU 工具链用 MinGW 的 gcc/ar
+  CC_x86_64_pc_windows_gnu: gcc
+  AR_x86_64_pc_windows_gnu: ar
+
+jobs:
+  check:
+    name: typecheck + lint + fmt + clippy + test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: crates/app/ui/package-lock.json
+
+      - name: 安装 MinGW（GNU 工具链链接与 C 依赖需要）
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+          path-type: inherit
+
+      # 工具链版本只在 rust-toolchain.toml 声明一次，CI 读同一个文件，避免两处漂移。
+      - name: 读取固定工具链
+        id: toolchain
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml | head -1)
+          if [ -z "$channel" ]; then
+            echo "rust-toolchain.toml 缺少 channel" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "使用工具链：$channel"
+
+      - name: 安装 Rust（版本取自 rust-toolchain.toml）
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: 前端依赖
+        run: npm --prefix crates/app/ui ci
+
+      - name: 前端类型检查（vue-tsc，锁定版本）
+        run: npm --prefix crates/app/ui run typecheck
+
+      - name: 前端 lint（ESLint error 级）
+        run: npm --prefix crates/app/ui run lint
+
+      - name: 构建前端（tauri 需要 ui/dist 嵌入）
+        run: npm --prefix crates/app/ui run build
+
+      - name: 格式检查
+        run: cargo fmt --all -- --check
+
+      - name: Clippy（警告即失败）
+        # 并行编译：tauri-build 补丁已把生成文件的写入改成
+        # 「唯一临时文件 + 原子改名」，不再有并发写冲突（原先报 "os error 5"）。
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 准备 geo 数据（智能模式集成测试依赖 kernels/geosite.dat 与 geoip.dat）
+        # kernels/ 被 gitignore，干净检出没有这些文件。只取 geo（约 20MB），
+        # 不下载内核本体；测试在缺失时也会退化为确定性断言，这一步保证真实路径被覆盖。
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path kernels | Out-Null
+          foreach ($name in @('geoip.dat', 'geosite.dat')) {
+            curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 600 -sS -o "kernels/$name" "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/$name"
+            if ($LASTEXITCODE -ne 0) { throw "下载 $name 失败" }
+          }
+
+      - name: 测试
+        run: cargo test --workspace
+
+      - name: app 单元测试编译门禁
+        run: cargo test -p vane-app --lib --no-run

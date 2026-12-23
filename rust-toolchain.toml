@@ -1,0 +1,11 @@
+# 固定工具链（实施方案 P2）：避免「同一份代码在不同机器/不同 stable 上表现不同」。
+#
+# - 宿主必须是 *-pc-windows-gnu：本项目用 MinGW 的 gcc/ar 链接 C 依赖（ring、sqlite3），
+#   msvc 宿主会因为缺少对应 C 工具链而直接失败。
+# - 版本写死而不是 `stable`：R8 记录的 ring 构建异常需要一个可复现的基线才能排查。
+# - 升级方式：改这里的版本 → 本地 `rustup toolchain install <新版本>` → 跑
+#   `bash scripts/check.sh` → CI 通过后再提交。CI 从本文件读取版本，不重复声明。
+[toolchain]
+channel = "1.99.1-x86_64-pc-windows-gnu"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

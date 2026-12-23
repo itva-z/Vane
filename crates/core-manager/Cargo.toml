@@ -1,0 +1,31 @@
+[package]
+name = "vane-core-manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vane 业务核心：内核抽象层、能力矩阵、进程守护、订阅管理"
+
+[dependencies]
+url = "2"
+vane-config-ir.workspace = true
+vane-storage.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+futures-util.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+# Job Object：应用被强杀/崩溃时一并结束内核子进程，避免残留占用代理端口。
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

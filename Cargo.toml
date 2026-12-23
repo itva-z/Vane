@@ -1,0 +1,80 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/config-ir",
+    "crates/storage",
+    "crates/core-manager",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.8.2"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+vane-config-ir = { path = "crates/config-ir" }
+vane-storage = { path = "crates/storage" }
+vane-core-manager = { path = "crates/core-manager" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+base64 = "0.22"
+url = "2"
+percent-encoding = "2"
+anyhow = "1"
+thiserror = "1"
+async-trait = "0.1"
+rusqlite = { version = "0.31", features = ["bundled"] }
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+tokio = { version = "1", features = ["full"] }
+futures-util = "0.3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# 与 tauri 依赖的 reqwest 版本对齐：原先 0.12 与 0.13 并存，
+# 同一进程里链接了两套 HTTP/TLS 栈（体积 + 编译时间都翻倍）。
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "json", "stream", "query"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "registry"] }
+tracing-appender = "0.2"
+sysproxy = "0.3"
+if-addrs = "0.13"
+tauri = "2"
+tauri-build = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+
+[profile.release]
+# thin 而非 fat：fat 能把体积压回 22.25 MB，但每次链接都要全量 LTO，
+# 改一行 main.rs 要 250.8 s、全量 477 s（比不开还慢），不划算。
+lto = "thin"
+# 只剥离调试信息，保留符号表：panic hook 会把 Backtrace 写进 crash.log，
+# 完全剥符号后回溯只剩地址偏移，排查价值为零。
+strip = "debuginfo"
+# 行号信息（体积增加有限，换来可读的崩溃回溯）
+debug = 1
+# 4 个 codegen 单元：「构建速度」与「产物体积」的实测平衡点。
+#
+# 本机（Windows / 16 逻辑核 / release）实测，指标为「改一行 main.rs 的增量
+# 构建 / 全量重编 / exe 体积」：
+#
+# | codegen-units | 增量   | 全量  | exe    |
+# |---------------|--------|-------|--------|
+# | 1（原值）      | 316 s  | 428 s | 22.9 MB |
+# | 4（现值）      | 77.5 s | 233 s | 30.1 MB |
+# | 16            | —      | 241 s | 33.6 MB |
+#
+# （增量/全量两列在开启 `incremental` 之前实测，开启后增量还能再省几秒；exe 体积
+# 是开启之后的最终值。）
+#
+# =1 时整个 lib 只有一个 codegen 单元，等于**单线程**做完整 crate 的优化，
+# 是「改一行要等几分钟」的最大单点；=4 把它并行化，代价是 LLVM 无法跨单元
+# 内联，exe 涨 35%。=16 并不比 4 更快却更大，所以不取。
+# 热路径在 mihomo 内核（独立二进制），Rust 侧主要是控制面，这个代价可接受。
+codegen-units = 4
+# release 也开增量：配合上面的 CGU，把「改一行」的固定开销再压一截。
+# 代价是 target 目录变大；不参与指纹，后续再改这个开关不会触发全量重编。
+incremental = true
+
+[patch.crates-io]
+tauri-build = { path = "patch/tauri-build" }
+tauri-utils = { path = "patch/tauri-utils" }

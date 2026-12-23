@@ -1,0 +1,840 @@
+/* ==========================================================================
+   Mac Cards & Surfaces
+   ========================================================================== */
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  position: relative;
+  transition: box-shadow var(--transition-normal);
+}
+
+/* ==========================================================================
+   Buttons & Inputs
+   ========================================================================== */
+
+.primary-button, .secondary-button, .danger-button, .danger-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--radius-md);
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.primary-button {
+  color: #ffffff;
+  background: var(--mac-blue);
+  box-shadow: var(--shadow-button-primary);
+}
+.primary-button:hover:not(:disabled) {
+  background: var(--mac-blue-hover);
+  transform: translateY(-0.5px);
+}
+.primary-button:active:not(:disabled) {
+  background: var(--mac-blue-active);
+  transform: translateY(0);
+}
+
+.primary-button.large {
+  padding: 9px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: var(--radius-lg);
+}
+
+.secondary-button {
+  color: var(--text-primary);
+  background: var(--bg-card-secondary);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-sm);
+}
+.secondary-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.secondary-button:active:not(:disabled) {
+  background: var(--bg-active);
+}
+
+.danger-button {
+  color: #ffffff;
+  background: var(--mac-red);
+  box-shadow: var(--shadow-button-danger);
+}
+.danger-button:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+}
+.danger-button:active:not(:disabled) {
+  filter: brightness(0.94);
+  transform: translateY(0);
+}
+.danger-button.large {
+  padding: 9px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: var(--radius-lg);
+}
+
+
+
+
+.text-button {
+  color: var(--mac-blue);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition-fast);
+}
+.text-button:hover {
+  background: var(--mac-blue-subtle);
+}
+
+/* Ghost / small toolbar button: single canonical definition. */
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-card-secondary);
+  color: var(--text-primary);
+  white-space: nowrap;
+  transition: all var(--transition-fast);
+}
+.btn-ghost:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.btn-ghost.active {
+  background: var(--mac-blue-subtle);
+  border-color: var(--mac-blue);
+  color: var(--mac-blue);
+}
+
+.theme-toggle-btn {
+  border-radius: var(--radius-sm);
+  transition: all var(--transition-fast);
+}
+.theme-toggle-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Form Controls */
+input, textarea, select {
+  color: var(--text-primary);
+  background: var(--bg-control);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 7px 11px;
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+input:focus, textarea:focus, select:focus {
+  border-color: var(--mac-blue);
+  box-shadow: 0 0 0 3px var(--mac-blue-soft);
+}
+
+input::placeholder, textarea::placeholder {
+  color: var(--text-tertiary);
+}
+
+/* macOS Toggle Switch */
+.switch {
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background-color: var(--text-quaternary);
+  transition: background-color var(--transition-normal);
+  flex-shrink: 0;
+  position: relative;
+  display: inline-block;
+}
+
+.switch span {
+  width: 16px;
+  height: 16px;
+  display: block;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 0 1px rgba(0, 0, 0, 0.15);
+  transition: transform var(--transition-normal);
+}
+
+.switch.checked {
+  background-color: var(--mac-green);
+}
+
+.switch.checked span {
+  transform: translateX(14px);
+}
+
+.switch.small {
+  width: 32px;
+  height: 18px;
+  padding: 2px;
+}
+
+.switch.small span {
+  width: 14px;
+  height: 14px;
+}
+
+.switch.small.checked span {
+  transform: translateX(14px);
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--mac-blue);
+  outline-offset: 2px;
+}
+
+/* macOS Segmented Control */
+.option-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--bg-segmented);
+  border: 1px solid var(--border-subtle);
+}
+
+.option-button {
+  padding: 4px 10px;
+  border-radius: calc(var(--radius-md) - 2px);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.option-button:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.option-button[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-segmented);
+  font-weight: 600;
+}
+
+/* Badges & Tags */
+.tag, .protocol-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+.tag.accent {
+  color: var(--mac-blue);
+  background: var(--mac-blue-subtle);
+}
+
+.tag.good {
+  color: var(--text-green);
+  background: var(--mac-green-subtle);
+}
+
+.tag.bad {
+  color: var(--text-red);
+  background: var(--mac-red-subtle);
+}
+
+.protocol-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--mac-blue);
+  background: var(--mac-blue-subtle);
+}
+
+.status-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  /* 「测速失败」这类标签在窄列里也不能把圆点和文字拆成两行 */
+  white-space: nowrap;
+}
+
+.status-label i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.status-label.good {
+  color: var(--text-green);
+}
+.status-label.good i {
+  background: var(--mac-green);
+}
+
+.status-label.bad {
+  color: var(--text-red);
+}
+.status-label.bad i {
+  background: var(--mac-red);
+}
+
+.status-label.warn {
+  color: var(--text-orange);
+}
+.status-label.warn i {
+  background: var(--mac-orange);
+}
+
+.status-label.muted {
+  color: var(--text-tertiary);
+}
+.status-label.muted i {
+  background: var(--text-tertiary);
+}
+
+/* 行内操作（删除线路） */
+.node-actions,
+.node-actions-head {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+
+/* ==========================================================================
+   Toast Notification (macOS HUD Style)
+   ========================================================================== */
+
+.toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 10px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-elevated);
+  font-size: 13px;
+  color: var(--text-primary);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+
+.toast > span {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: var(--mac-blue);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.toast.success > span {
+  background: var(--mac-green);
+}
+
+.toast.error > span {
+  background: var(--mac-red);
+}
+
+.toast-enter-active, .toast-leave-active {
+  transition: all 0.25s var(--spring-easing);
+}
+
+.toast-enter-from, .toast-leave-to {
+  opacity: 0;
+  transform: translateY(10px) scale(0.96);
+}
+
+.toast-action {
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--mac-blue-subtle);
+  color: var(--mac-blue);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+
+/* ==========================================================================
+   自检横幅
+   ========================================================================== */
+
+.issue-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--mac-orange-subtle);
+  border: 1px solid rgba(255, 149, 0, 0.25);
+}
+
+.issue-banner.error {
+  background: var(--mac-red-subtle);
+  border-color: var(--mac-red-border);
+}
+
+.issue-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--mac-orange);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.issue-banner.error .issue-icon {
+  background: var(--mac-red);
+}
+
+.issue-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.issue-body strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.issue-body span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+
+/* ==========================================================================
+   换节点抽屉
+   ========================================================================== */
+
+.drawer-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 388px;
+  max-width: 92vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  border-left: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-elevated);
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.drawer-head h2 {
+  flex: 1;
+  font-size: 16px;
+}
+
+.drawer-mode {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+}
+
+
+
+.drawer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drawer-node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.drawer-node:hover {
+  background: var(--bg-hover);
+}
+
+.drawer-node[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.drawer-node-flag {
+  font-size: 16px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.drawer-ping {
+  flex-shrink: 0;
+}
+
+.drawer-node.selected {
+  border-color: var(--mac-blue);
+  background: var(--mac-blue-subtle);
+}
+
+.drawer-node.pending {
+  border-color: var(--mac-blue);
+  background: var(--mac-blue-subtle);
+}
+
+.drawer-node-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.drawer-node-copy b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drawer-node-copy small {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+
+
+.drawer-lat.none {
+  color: var(--text-quaternary);
+}
+
+.drawer-state {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  width: 58px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.drawer-state.good {
+  color: var(--text-green);
+}
+
+.drawer-state.bad {
+  color: var(--text-red);
+}
+
+.drawer-state.muted {
+  color: var(--text-tertiary);
+}
+
+.drawer-state.pending-text {
+  color: var(--mac-blue);
+}
+
+.drawer-empty {
+  padding: 28px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.drawer-more {
+  width: 100%;
+  margin-top: 12px;
+}
+
+/* 节点列表页的「显示更多」：与抽屉里的按钮同样式。 */
+.nodes-more {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: opacity 0.24s var(--spring-easing);
+}
+
+.drawer-enter-active .drawer,
+.drawer-leave-active .drawer {
+  transition: transform 0.28s var(--spring-easing);
+}
+
+.drawer-enter-from,
+.drawer-leave-to {
+  opacity: 0;
+}
+
+.drawer-enter-from .drawer,
+.drawer-leave-to .drawer {
+  transform: translateX(24px);
+}
+
+
+/* ==========================================================================
+   状态切换动效：页面切换 / 通用淡入 / 对话框
+   ========================================================================== */
+
+.page-panel {
+  width: 100%;
+  min-width: 0;
+}
+
+
+
+
+
+
+
+
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s var(--spring-easing);
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.dialog-enter-active {
+  transition: opacity 0.18s var(--spring-easing);
+}
+
+.dialog-leave-active {
+  transition: opacity 0.12s ease;
+}
+
+.dialog-enter-active .dialog,
+.dialog-leave-active .dialog {
+  transition: transform 0.22s var(--spring-easing);
+}
+
+.dialog-enter-from,
+.dialog-leave-to {
+  opacity: 0;
+}
+
+.dialog-enter-from .dialog,
+.dialog-leave-to .dialog {
+  transform: scale(0.96) translateY(8px);
+}
+
+/* ==========================================================================
+   应用内确认框
+   ========================================================================== */
+
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.28);
+  padding: 24px;
+}
+
+.dialog {
+  width: 100%;
+  max-width: 400px;
+  padding: 20px 22px 18px;
+  box-shadow: var(--shadow-elevated);
+}
+
+.dialog h2 {
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+
+.dialog-message {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.dialog-input {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+
+/* 页面内错误条（实施方案 §4.6 反馈第二层）：持续故障留在原地，带 code 与下一步 */
+.error-panel {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--mac-red-border);
+  border-radius: var(--radius-md);
+  background: var(--mac-red-subtle);
+}
+
+.error-panel-main {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.error-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.error-panel-title {
+  font-weight: 600;
+  color: var(--mac-red);
+}
+
+.error-panel-code {
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-control);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+
+.error-panel-message {
+  margin: 0;
+  color: var(--text-primary, inherit);
+  overflow-wrap: anywhere;
+}
+
+.error-panel-hint {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.error-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+/* 内核崩溃循环 banner（S-02）：比普通错误更醒目，且必须给出一键重启 */
+.crash-banner {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-left: 3px solid var(--mac-red);
+  background: var(--mac-red-subtle);
+}
+
+.crash-copy strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.crash-copy p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.crash-actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+

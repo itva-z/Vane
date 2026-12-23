@@ -1,0 +1,204 @@
+@media (max-width: 1100px) {
+  .diag-grid {
+    grid-template-columns: 1fr;
+  }
+  .node-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
+   Responsive Adaptations
+   ========================================================================== */
+
+@media (max-width: 860px) {
+  .sidebar {
+    width: 200px;
+  }
+  .topbar {
+    padding: 0 16px;
+  }
+  .content-wrap {
+    /* 顶距与桌面基准一致（4px），只收窄左右 */
+    padding: 4px 24px 36px;
+  }
+  .form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .subs-grid-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .diag-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .topbar {
+    padding: 0 14px;
+  }
+
+  .topbar-brand,
+  .topbar-sep,
+  .topbar-version {
+    display: none;
+  }
+
+  .filter-quick-tools {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .filter-quick-tools .text-button {
+    font-size: 11px;
+  }
+
+  .node-cards-grid {
+    grid-template-columns: 1fr;
+    padding: 10px;
+  }
+
+  .subs-grid-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sub-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .diag-card {
+    padding: 14px;
+  }
+
+  /* 窄窗下标签列只占必要宽度，值优先 */
+  .diag-kv-key {
+    width: 58px;
+  }
+
+
+  /* 终端卡自带内边距与深色外壳，不能被 .diag-card 的窄屏内边距覆盖 */
+  .terminal-card {
+    padding: 0;
+  }
+
+  .route-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 76px;
+  }
+
+  .route-form .primary-button {
+    grid-column: 1 / -1;
+  }
+
+  .terminal-bar {
+    align-items: stretch;
+  }
+
+  .terminal-title,
+  .terminal-actions {
+    width: 100%;
+  }
+
+  .terminal-actions > * {
+    flex: 1 1 auto;
+  }
+
+  .terminal-level-select {
+    justify-content: space-between;
+  }
+
+  .terminal-level-select select {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .set-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 12px 14px;
+  }
+
+  .set-copy {
+    flex-basis: calc(100% - 50px);
+  }
+
+  .set-row > .switch,
+  .set-row > .option-group,
+  .set-row > .port-input-wrap,
+  .set-row > .secondary-button,
+  .set-row > .text-button {
+    margin-left: 50px;
+  }
+
+  .set-row > .option-group,
+  .set-row > .port-input-wrap {
+    width: calc(100% - 50px);
+  }
+
+  .option-group {
+    flex-wrap: wrap;
+  }
+
+  .group-header {
+    padding: 14px;
+  }
+
+  .group-header-split {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .app-shell {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 12px 14px;
+  }
+  .sidebar-spacer, .sidebar-status, .sidebar-footer {
+    display: none;
+  }
+  .nav-list {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .nav-item {
+    flex: 0 0 auto;
+  }
+  .home-modes {
+    grid-template-columns: 1fr;
+  }
+  /* 单列时滑块宽度/位移按三列计算会错位：隐藏滑块，改由选中项自带底色 */
+  .home-mode-pill {
+    display: none;
+  }
+  .home-mode.active {
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-segmented);
+  }
+  .home-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-services-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+
+/* 系统开启「减少动态效果」时，页面切换/抽屉/提示的位移与淡入一律跳过：
+   前庭功能敏感的用户会被这类动画晃到，而状态本身并不依赖动画传达。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

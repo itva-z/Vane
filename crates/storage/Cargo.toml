@@ -1,0 +1,24 @@
+[package]
+name = "vane-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vane 存储层：SQLite（节点/订阅/内核注册表）+ OS Keyring 秘密管理"
+
+[dependencies]
+vane-config-ir.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+keyring.workspace = true
+url.workspace = true
+
+# Windows：DPAPI（CryptProtectData/CryptUnprotectData）做文件后端，绕开系统
+# 凭据管理器——有些机器 CredWrite 坏掉而 CredRead 正常（见 secrets.rs 注释）。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+] }

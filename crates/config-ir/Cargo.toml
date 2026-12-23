@@ -1,0 +1,17 @@
+[package]
+name = "vane-config-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vane 统一配置中间表示（IR）、分享链接/订阅解析与内核配置翻译器"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+base64.workspace = true
+url.workspace = true
+percent-encoding.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+sha2 = "0.10"

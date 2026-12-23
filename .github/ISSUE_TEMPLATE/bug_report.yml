@@ -1,0 +1,51 @@
+name: Bug 报告
+description: 报告 Vane 的功能异常
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！安全漏洞请勿在此公开报告，参见 [SECURITY.md](../../SECURITY.md)。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 描述预期行为与实际行为。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开…
+        2. 点击…
+        3. 出现…
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题范围
+      options:
+        - 连接/断开
+        - 节点/订阅导入
+        - 分流规则
+        - 系统代理
+        - TUN/虚拟网卡
+        - 界面显示
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 构建方式
+      placeholder: "0.1.0（自己构建）或 Release 链接"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 诊断导出已自动脱敏，可直接粘贴；路径见 README（%APPDATA%/Vane/logs）。
