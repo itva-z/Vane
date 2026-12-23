@@ -244,4 +244,91 @@ mod tests {
         assert!(extract_package(&evil, &escaped).is_err());
         assert!(!dir.path().join("escape.txt").exists());
     }
+
+    #[tokio::test]
+    async fn stages_archive_downloaded_from_http() {
+        use sha2::{Digest, Sha256};
+        let mut zip_bytes = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut zip_bytes));
+            writer
+                .start_file("Vane.exe", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"exe").unwrap();
+            writer.finish().unwrap();
+        }
+        let checksum = format!("{:x}  pkg.zip", Sha256::digest(&zip_bytes));
+        let (port, server) = spawn_http(vec![
+            ("pkg.zip".to_string(), zip_bytes),
+            ("pkg.zip.sha256".to_string(), checksum.into_bytes()),
+        ]);
+        let release = Release {
+            version: "0.0.1".to_string(),
+            tag: "v0.0.1".to_string(),
+            page: None,
+            asset_name: "pkg.zip".to_string(),
+            asset_url: format!("http://127.0.0.1:{port}/pkg.zip"),
+            checksum_url: format!("http://127.0.0.1:{port}/pkg.zip.sha256"),
+            checksum_sidecar: true,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let staged = stage(&reqwest::Client::new(), &release, dir.path())
+            .await
+            .expect("下载并解压");
+        assert_eq!(std::fs::read(staged.join("Vane.exe")).unwrap(), b"exe");
+        assert!(!dir.path().join(".download").join("pkg.zip").exists());
+        server.join().unwrap();
+    }
+
+    fn spawn_http(files: Vec<(String, Vec<u8>)>) -> (u16, std::thread::JoinHandle<()>) {
+        use std::io::{BufRead, BufReader, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..files.len() {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                let name = path.trim_start_matches('/');
+                let body = files
+                    .iter()
+                    .find(|(file, _)| file == name)
+                    .map(|(_, bytes)| bytes.clone())
+                    .unwrap_or_default();
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(header.as_bytes()).unwrap();
+                stream.write_all(&body).unwrap();
+            }
+        });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    #[ignore = "需要网络：下载并解压真实 release"]
+    async fn stages_published_release() {
+        let http = reqwest::Client::new();
+        let release = latest(&http, "0.0.1")
+            .await
+            .expect("查询最新 release 失败")
+            .expect("应发现比 0.0.1 新的版本");
+        let dir = tempfile::tempdir().unwrap();
+        let staged = stage(&http, &release, dir.path())
+            .await
+            .expect("下载或解压失败");
+        assert!(staged.join("Vane.exe").is_file());
+        assert!(staged.join("WebView2Loader.dll").is_file());
+    }
 }

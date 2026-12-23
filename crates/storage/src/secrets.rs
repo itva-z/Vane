@@ -388,6 +388,8 @@ mod dpapi {
 
     /// 附加熵：把密文再绑定到本应用，别的程序拿到文件也解不开自己的同名数据。
     const ENTROPY: &[u8] = b"Vane.secrets.v1";
+    /// 改名前的熵。旧版本写下的 secrets.dat 只能用它解开；只读兼容，新写入一律用 [`ENTROPY`]。
+    pub const LEGACY_ENTROPY: &[u8] = b"myProxy.secrets.v1";
 
     fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
         CRYPT_INTEGER_BLOB {
@@ -410,8 +412,12 @@ mod dpapi {
     }
 
     pub fn protect(plain: &[u8]) -> Result<Vec<u8>> {
+        protect_with(ENTROPY, plain)
+    }
+
+    pub fn protect_with(entropy: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
         let input = blob(plain);
-        let entropy = blob(ENTROPY);
+        let entropy = blob(entropy);
         let mut out = CRYPT_INTEGER_BLOB {
             cbData: 0,
             pbData: std::ptr::null_mut(),
@@ -434,8 +440,12 @@ mod dpapi {
     }
 
     pub fn unprotect(cipher: &[u8]) -> Result<Vec<u8>> {
+        unprotect_with(ENTROPY, cipher).or_else(|_| unprotect_with(LEGACY_ENTROPY, cipher))
+    }
+
+    fn unprotect_with(entropy: &[u8], cipher: &[u8]) -> Result<Vec<u8>> {
         let input = blob(cipher);
-        let entropy = blob(ENTROPY);
+        let entropy = blob(entropy);
         let mut out = CRYPT_INTEGER_BLOB {
             cbData: 0,
             pbData: std::ptr::null_mut(),
@@ -556,8 +566,12 @@ pub fn migrate_from_credential_manager(
     db: &crate::Database,
     new: &dyn SecretBackend,
 ) -> Result<usize> {
-    let old = KeyringSecretBackend::new("Vane");
-    migrate_secrets_from(db, &old, new)
+    // 旧版本的服务名是 myProxy，改名不影响已存在的条目：两个名字都扫一遍。
+    let mut migrated = 0usize;
+    for service in ["Vane", "myProxy"] {
+        migrated += migrate_secrets_from(db, &KeyringSecretBackend::new(service), new)?;
+    }
+    Ok(migrated)
 }
 
 fn secret_key(fingerprint: &str, field: &str) -> String {
@@ -1233,6 +1247,24 @@ mod tests {
         reopened.delete("node/abc/password").unwrap();
         let again = DpapiFileSecretBackend::new(&path).unwrap();
         assert!(again.get("node/abc/password").unwrap().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dpapi_backend_reads_legacy_entropy_file() {
+        let path = temp_store("legacy-entropy");
+        let mut map = HashMap::new();
+        map.insert("node/abc/password".to_string(), "legacy".to_string());
+        let doc = serde_json::json!({ "v": 1, "items": map });
+        let plain = serde_json::to_vec(&doc).unwrap();
+        let cipher = dpapi::protect_with(dpapi::LEGACY_ENTROPY, &plain).unwrap();
+        std::fs::write(&path, cipher).unwrap();
+
+        let backend = DpapiFileSecretBackend::new(&path).unwrap();
+        assert_eq!(
+            backend.get("node/abc/password").unwrap().as_deref(),
+            Some("legacy")
+        );
     }
 
     #[cfg(windows)]

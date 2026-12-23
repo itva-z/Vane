@@ -80,7 +80,7 @@ WebRTC 不修改浏览器策略或注册表。TUN 模式下可对 STUN/TURN UDP 
 - 可选 HKCU Run 开机启动；静默启动只驻留托盘。
 - 单实例由 Tauri 插件保证，重复启动唤醒已有窗口。
 - 诊断自检覆盖 WebView2、目录可写性、端口、内核路径、系统代理、TUN 与凭据后端，可修复项提供操作入口。
-- 应用更新从 `itva-z/Vane` 的最新 release 读取 `Vane-<版本>-win-x64-*.zip` 与其 `.sha256`，校验通过后解压到 `%LOCALAPPDATA%\Vane\update`，由独立 PowerShell 脚本在进程退出后覆盖安装目录并重启。安装目录不可写或运行的不是 `Vane.exe` 时拒绝执行。
+- 应用更新从 `itva-z/Vane` 的最新 release 读取 `Vane-<版本>-win-x64-*.zip` 与其 `.sha256`，校验通过后解压到 `%LOCALAPPDATA%\Vane\update`，由独立 PowerShell 脚本在进程退出后覆盖安装目录并重启。安装目录不可写或运行的不是 `Vane.exe` 时拒绝执行；代理运行中时更新请求经本地 mixed 端口。
 
 ## 构建、测试与发布
 

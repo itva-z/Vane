@@ -22,7 +22,19 @@ pub struct AppUpdateDto {
 }
 
 pub async fn check_inner(state: &AppState) -> AppUpdateDto {
-    match vane_core_manager::app_update::latest(state.http.client(), CURRENT_VERSION).await {
+    let client = match http_client(state).await {
+        Ok(client) => client,
+        Err(error) => {
+            return AppUpdateDto {
+                current: CURRENT_VERSION.to_string(),
+                latest: None,
+                available: false,
+                page: None,
+                error: Some(error.message),
+            };
+        }
+    };
+    match vane_core_manager::app_update::latest(&client, CURRENT_VERSION).await {
         Ok(Some(release)) => AppUpdateDto {
             current: CURRENT_VERSION.to_string(),
             latest: Some(release.version),
@@ -48,14 +60,15 @@ pub async fn check_inner(state: &AppState) -> AppUpdateDto {
 }
 
 pub async fn install_inner(state: &AppState, app: &tauri::AppHandle) -> CommandResult<String> {
-    let release = vane_core_manager::app_update::latest(state.http.client(), CURRENT_VERSION)
+    let client = http_client(state).await?;
+    let release = vane_core_manager::app_update::latest(&client, CURRENT_VERSION)
         .await
         .map_err(|error| CommandError::from_anyhow("APP_UPDATE_FAILED", &error))?
         .ok_or_else(|| CommandError::new("APP_UPDATE_FAILED", "当前已是最新版本"))?;
     let install_dir = install_dir()?;
     ensure_writable(&install_dir)?;
     let staging_root = staging_root();
-    let staged = vane_core_manager::app_update::stage(state.http.client(), &release, &staging_root)
+    let staged = vane_core_manager::app_update::stage(&client, &release, &staging_root)
         .await
         .map_err(|error| CommandError::from_anyhow("APP_UPDATE_FAILED", &error))?;
 
@@ -83,6 +96,27 @@ pub async fn install_inner(state: &AppState, app: &tauri::AppHandle) -> CommandR
         "正在安装 v{}，应用将在替换完成后自动重启",
         release.version
     ))
+}
+
+/// 更新请求在代理运行时走本地 mixed 端口：本机网络下直连 GitHub 对象存储不稳定。
+async fn http_client(state: &AppState) -> CommandResult<reqwest::Client> {
+    let port = match super::proxy_status_inner(state).await {
+        Ok(status) if status.active => Some(status.port),
+        _ => None,
+    };
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .user_agent("Vane-updater");
+    if let Some(port) = port {
+        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).map_err(|error| {
+            CommandError::from_anyhow("APP_UPDATE_FAILED", &anyhow::Error::new(error))
+        })?;
+        builder = builder.proxy(proxy);
+    }
+    builder
+        .build()
+        .map_err(|error| CommandError::from_anyhow("APP_UPDATE_FAILED", &anyhow::Error::new(error)))
 }
 
 fn install_dir() -> CommandResult<PathBuf> {
