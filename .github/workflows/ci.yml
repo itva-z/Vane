@@ -21,9 +21,21 @@ jobs:
     name: typecheck + lint + fmt + clippy + test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: 安装 Node
+      - name: 下载源码归档
+        shell: pwsh
+        env:
+          ARCHIVE_URL: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "vane-source.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "vane-source"
+          curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 600 -sS -o $archive $env:ARCHIVE_URL
+          if ($LASTEXITCODE -ne 0) { throw "下载源码归档失败" }
+          if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $source = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
+          if (-not $source) { throw "源码归档为空" }
+          Get-ChildItem -LiteralPath $source.FullName -Force | Move-Item -Destination $env:GITHUB_WORKSPACE -Force
+          Write-Host "源码已展开到 $env:GITHUB_WORKSPACE"
         uses: actions/setup-node@v4
         with:
           node-version: 20
