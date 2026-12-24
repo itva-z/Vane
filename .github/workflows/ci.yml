@@ -36,6 +36,8 @@ jobs:
           if (-not $source) { throw "源码归档为空" }
           Get-ChildItem -LiteralPath $source.FullName -Force | Move-Item -Destination $env:GITHUB_WORKSPACE -Force
           Write-Host "源码已展开到 $env:GITHUB_WORKSPACE"
+
+      - name: 安装 Node
         uses: actions/setup-node@v4
         with:
           node-version: 20
