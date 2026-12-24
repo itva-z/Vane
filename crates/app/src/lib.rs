@@ -1,4 +1,5 @@
 //! Vane 桌面外壳：Tauri 2 + Vue 3 + WebView2。
+mod app_cleanup;
 mod autostart;
 mod commands;
 mod connect_timing;
@@ -161,6 +162,8 @@ pub fn run() {
             return;
         }
     };
+    // 旧版本的解压目录在后台清理：单次可能删掉 100MB 以上，不阻塞启动。
+    std::thread::spawn(app_cleanup::cleanup_current_install);
     // 内核注册（每个 `-v` 探测约 50 ms）移到窗口创建之后的后台任务，见 setup。
     // 定时刷新订阅需要知道当前本地代理端口（「经代理下载」用），
     // 后台任务拿不到 AppState，用原子量快照注入。

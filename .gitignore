@@ -1,7 +1,5 @@
 # 内核与运行产物
 kernels/
-Vane.exe
-Vane.exe.WebView2/
 WebView2Loader.dll
 *.log
 data/

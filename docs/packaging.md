@@ -48,8 +48,7 @@ powershell -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1
 4. 组装：按上表白名单复制到 `dist/<包名>/`。
 5. 校验：必需文件、EXE 体积、排除项。
 6. 压缩：`tar.exe -a -c` 生成 ZIP，写同名 `.sha256`（`sha256sum` 兼容格式）。
-7. 回写：新 EXE 覆盖仓库根 `Vane.exe`；被运行中实例占用时先重试，仍失败则结束该实例（PID 与路径均匹配）并清理遗留的 `mihomo` 进程。`-KeepRunningApp` 保留实例。
-8. 启动：交互终端下提示按 L 启动最新打包的 Vane，回写失败时启动 `dist/<包名>/Vane.exe`。`-NoLaunchPrompt` 关闭提示，输入被重定向时自动跳过。
+7. 启动：交互终端下提示按 L 启动最新包（`dist/<包名>/Vane.exe`）。`-NoLaunchPrompt` 关闭提示，输入被重定向时自动跳过。产物只写到 `dist/`，仓库根不再生成 EXE。
 
 ## 参数
 
@@ -62,8 +61,6 @@ powershell -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1
 | `-SkipBuild` | 关 | 仅用现有 release 产物组装 |
 | `-ForceBuild` | 关 | 忽略增量判断，强制重建 |
 | `-NoZip` | 关 | 只生成包目录，不压缩 |
-| `-NoRootSync` | 关 | 不回写仓库根 `Vane.exe` |
-| `-KeepRunningApp` | 关 | 回写时保留运行中实例 |
 | `-NoLaunchPrompt` | 关 | 结束后不提示按键启动 |
 | `-Force` | 关 | 同名产物存在时覆盖 |
 | `-LogPath <path>` | `target/logs/package-<时间戳>.log` | 打包日志 |
@@ -73,8 +70,8 @@ powershell -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 # 只重新组装
 scripts\package.cmd -SkipBuild -Force
-# 指定版本、不回写根 EXE
-scripts\package.cmd -Version 0.2.1 -NoRootSync
+# 指定版本
+scripts\package.cmd -Version 0.2.1
 ```
 
 ## 增量与耗时
@@ -114,7 +111,6 @@ dist/
 | 包内出现排除项 | 列出前 10 个路径 | 4 |
 | 产物已存在 | 提示加 `-Force` | 4 / 5 |
 | `tar` 压缩失败 | 提示检查磁盘空间与占用 | 5 |
-| 根 EXE 被占用 | 结束实例并清理 `mihomo` 子进程；`-KeepRunningApp` 时告警 | 0 |
 
 阶段日志写入 `target/logs/package-<时间戳>.log`，原生命令输出另存 `package-<时间戳>.native.log`（UTF-8，无 ANSI 颜色码），失败时终端会打印日志路径。
 
@@ -144,3 +140,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-sfx.ps1
 2. 启动该目录下的 `Vane.exe`。
 
 外壳以静态 CRT 构建，除系统 DLL 外不依赖其他文件，因此只需分发这一个 exe。后续自更新会替换 `%LOCALAPPDATA%\Vane\app\*` 下的实例。
+
+新版启动时会删除同级目录下的旧版本解压副本（仅当自身就在 `Vane\app\<哈希>\` 下运行时生效）。目录名不会因自更新改名，想回退时先删掉该目录再运行旧的单文件 exe。

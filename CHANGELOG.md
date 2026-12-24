@@ -4,11 +4,15 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [0.9.2] - 2026-12-24
+
+### Changed
+
+- **打包只产出 `dist/`**：移除仓库根 `Vane.exe` 的回写逻辑，以及 `-NoRootSync`、`-KeepRunningApp` 两个开关。打包结束直接启动本次包目录里的 `Vane.exe`，仓库根不再留下可执行的旧副本。
 
 ### Added
 
-- **单文件分发**：`scripts/make-sfx.ps1` 把便携包编译进一个自解压 exe（静态 CRT，无外部 DLL）。运行后解压到 `%LOCALAPPDATA%\Vane\app\<内容哈希>` 并启动，同一份包重复运行不重复解压。
+- **单文件分发**：`scripts/make-sfx.ps1` 把便携包编译进一个自解压 exe（静态 CRT，无外部 DLL）。运行后解压到 `%LOCALAPPDATA%\Vane\app\<内容哈希>` 并启动，同一份包重复运行不重复解压。新版启动时自动删除同级旧版本目录，避免每发一版多占一份 100MB 以上副本。
 
 ## [0.9.1] - 2026-12-23
 

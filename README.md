@@ -107,7 +107,7 @@ scripts\package.cmd
 构建目录若带 Low Mandatory Level 标签，EXE 会以低完整性运行，表现为日志拒绝访问、数据库只读或 WebView2 初始化失败（`0x800700AA`）。应用检测到会弹窗询问是否以管理员身份修复（一次 UAC）。也可手动执行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/repair-launch.ps1 -Executable .\Vane.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/repair-launch.ps1 -Executable .\dist\Vane-<版本>-win-x64-<时间戳>\Vane.exe
 # 或
 icacls "<程序所在目录>" /setintegritylevel M
 ```

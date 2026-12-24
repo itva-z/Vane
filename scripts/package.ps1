@@ -16,9 +16,8 @@
       5. 校验：必需文件齐全；node_modules / ui / WebView2 / *.pdb / *.log 不得出现；
       6. 压缩：tar.exe 生成 ZIP（条目使用 "/" 分隔，跨平台解压正常），
          并写 <zip>.sha256 校验文件（sha256sum 兼容格式）；
-      7. 回写：新 EXE 同步到仓库根 Vane.exe（被运行中实例占用时仅告警，不算失败）；
-      8. 启动：交互式终端下提示「按 L 启动」，直接打开本次最新包（回写成功用仓库根
-         Vane.exe，否则用 dist/<包名>/Vane.exe）；其它键退出。
+      7. 启动：交互式终端下提示「按 L 启动」，直接打开 dist/<包名>/Vane.exe；
+         其它键退出。产物只写到 dist/，仓库根不再生成 EXE。
 
 .PARAMETER Version
     版本号，用于产物命名与摘要输出。默认读取 crates/app/tauri.conf.json 的 version。
@@ -43,13 +42,6 @@
 .PARAMETER NoZip
     只生成包目录，不压缩、不算哈希。
 
-.PARAMETER NoRootSync
-    不把新 EXE 回写到仓库根 Vane.exe。
-
-.PARAMETER KeepRunningApp
-    回写根目录 EXE 时，如遇运行中的 Vane 占用文件，默认会自动结束该实例再替换；
-    加此开关则保留运行实例（替换失败仅告警）。
-
 .PARAMETER NoLaunchPrompt
     打包完成后不提示按键启动。默认在交互式终端下提示「按 L 启动最新包」，方便重新打包
     结束后直接拉起被结束的实例；CI 或输入被重定向时自动跳过。
@@ -73,8 +65,8 @@
     不重新编译，仅用现有 release 产物重新组装压缩包。
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Version 0.2.1 -NoRootSync
-    指定版本号命名，且不回写根目录 EXE（适用于 EXE 正被运行占用时）。
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Version 0.2.1
+    指定版本号命名。
 
 .OUTPUTS
     System.Int32 退出码：
@@ -96,8 +88,6 @@ param(
     [switch]$SkipBuild,
     [switch]$ForceBuild,
     [switch]$NoZip,
-    [switch]$NoRootSync,
-    [switch]$KeepRunningApp,
     [switch]$NoLaunchPrompt,
     [switch]$Force,
     [string]$LogPath
@@ -110,8 +100,7 @@ $RepoRoot = Split-Path $PSScriptRoot -Parent
 Set-Location $RepoRoot
 
 $script:StartTime = Get-Date
-# 根目录 EXE 是否已成功替换为本次产物（决定启动提示打开哪个路径）。
-$script:RootSynced = $false
+
 # 本次是否真的重建了前端。前端产物是被嵌进 EXE 的，
 # 只要重建过，Rust 就必须重编，否则打出来的包还是旧界面。
 $script:UiRebuilt = $false
@@ -130,13 +119,12 @@ foreach ($p in @($script:LogFile, $script:NativeLog)) {
 $script:StepNo = 0
 $script:StepTotal = 3   # 预检 + 组装 + 校验
 if (-not $NoZip) { $script:StepTotal += 1 }
-if (-not $NoRootSync) { $script:StepTotal += 1 }
 if (-not $SkipBuild) {
     $script:StepTotal += 1
     if (-not $SkipUiBuild) { $script:StepTotal += 1 }
 }
 $script:ProgressId = 1
-$script:RestartAfterSync = $false
+
 
 function Write-Step {
     param([string]$Text)
@@ -167,7 +155,7 @@ function Write-Hint {
     }
 }
 # 打包结束后按 L 直接启动最新产物。仅交互式终端提示；CI / 重定向输入自动跳过。
-# 回写成功时启动仓库根 Vane.exe（与日常使用路径一致），否则启动本次包目录里的 EXE。
+# 启动本次包目录里的 EXE。
 function Invoke-LaunchPrompt {
     param([string]$ExePath)
     if ($NoLaunchPrompt) { return }
@@ -752,93 +740,7 @@ if (Test-Path -LiteralPath $logDir) {
     if ($oldLogs.Count -gt 0) { Write-Note ("已清理旧打包日志 " + $oldLogs.Count + " 个") }
 }
 
-# ---------- 6. 回写根目录 EXE ----------
-if (-not $NoRootSync) {
-    Write-Step "同步根目录 Vane.exe"
-    $rootExe = Join-Path $RepoRoot "Vane.exe"
-    $srcExe = Join-Path $staging "Vane.exe"
-
-    # 根目录已是同一构建：跳过同步。否则会为了覆盖文件去结束运行中的实例——
-    # 内容一致时这份打断毫无意义（此前两次打包都因此断掉了正在使用的代理）。
-    if ((Test-Path -LiteralPath $rootExe) -and
-        ((Get-FileHash -LiteralPath $rootExe -Algorithm SHA256).Hash -eq $exeHash)) {
-        Write-Done "根目录 Vane.exe 与本次构建一致，跳过同步"
-    } else {
-    $copied = $false
-    # 先直接覆盖；失败通常是实例正在运行占用 EXE，重试 3 次。
-    for ($i = 1; $i -le 3 -and -not $copied; $i++) {
-        try {
-            Copy-Item -LiteralPath $srcExe -Destination $rootExe -Force
-            $copied = $true
-        } catch {
-            Start-Sleep -Milliseconds 700
-        }
-    }
-    # 仍失败：结束占用根目录 EXE 的运行中实例（默认行为，-KeepRunningApp 可关闭）。
-    if (-not $copied -and -not $KeepRunningApp) {
-        $running = @(Get-Process -Name "Vane" -ErrorAction SilentlyContinue | Where-Object {
-            try { $_.Path -and ([System.IO.Path]::GetFullPath($_.Path) -eq $rootExe) } catch { $false }
-        })
-        if ($running.Count -gt 0) {
-            Write-Note ("根目录 EXE 被运行中实例占用（PID " + (($running | ForEach-Object { $_.Id }) -join ", ") + "），自动结束实例后替换")
-            $killed = @()
-            foreach ($proc in $running) {
-                try {
-                    Stop-Process -Id $proc.Id -Force -ErrorAction Stop
-                    $killed += ("{0}#{1}" -f $proc.ProcessName, $proc.Id)
-                } catch { }
-            }
-            Start-Sleep -Milliseconds 900
-            # 主进程被强杀后内核进程会变孤儿，必须一并清理，否则端口仍被占用。
-            $killed += Stop-RepoProcesses -Root $RepoRoot -Names @("mihomo")
-            if ($killed.Count -gt 0) { Write-Note ("已结束进程: " + ($killed -join ", ")) }
-            # 打断用户的运行状态就要负责恢复：替换成功后自动拉起新构建
-            #（应用若开启「启动时自动连接」会自动恢复代理）。
-            $script:RestartAfterSync = $true
-            $leftover = @(Get-Process -Name "mihomo" -ErrorAction SilentlyContinue | Where-Object {
-                try { $_.Path -and [System.IO.Path]::GetFullPath($_.Path).StartsWith($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
-            })
-            if ($leftover.Count -gt 0) {
-                Write-Note ("警告：仍有内核进程未结束（PID " + (($leftover | ForEach-Object { $_.Id }) -join ", ") + "），2080/7890 端口可能仍被占用，请以管理员身份手动结束。")
-            }
-            # 强杀进程后文件锁的释放有延迟（Windows 仍持有映像映射），
-            # 这里多试几次：只试一次会留下「旧 EXE 躺在根目录」的坑——
-            # 用户随后从根目录启动，拿到的还是上一次的旧程序。
-            for ($i = 1; $i -le 10 -and -not $copied; $i++) {
-                try {
-                    Copy-Item -LiteralPath $srcExe -Destination $rootExe -Force
-                    $copied = $true
-                } catch {
-                    Start-Sleep -Milliseconds 500
-                }
-            }
-        }
-    }
-    if ($copied) {
-        $script:RootSynced = $true
-        $rootHash = (Get-FileHash -LiteralPath $rootExe -Algorithm SHA256).Hash
-        Write-Done ("已更新仓库根 Vane.exe（" + $rootHash.Substring(0, 12) + "…）")
-    } else {
-        Write-Host "    [!!] 根目录 Vane.exe 仍被占用或无权限，未替换。" -ForegroundColor Yellow
-        Write-Host "    [!!] 根目录里还是旧版本，直接启动它会看不到本次改动！" -ForegroundColor Yellow
-        Write-Host ("    [!!] 请改用本次产物：" + $srcExe) -ForegroundColor Yellow
-        Write-Note "关闭正在运行的 Vane 后重试，或加 -KeepRunningApp 保留运行实例。"
-    }
-    }
-}
-
-# 替换文件时结束过运行实例：自动用新构建拉起，恢复被打断的使用。
-# （应用若开启「启动时自动连接」会自动恢复代理连接。）
-if ($script:RestartAfterSync) {
-    try {
-        Start-Process -FilePath $rootExe -WorkingDirectory $RepoRoot | Out-Null
-        Write-Done "已自动重启 Vane（原实例为替换文件而结束）"
-    } catch {
-        Write-Note ("自动重启失败: " + $_.Exception.Message + "；请手动启动 $rootExe")
-    }
-}
-
-# ---------- 7. 摘要 ----------
+# ---------- 6. 摘要 ----------
 Set-StageProgress -Status ("[{0}/{0}] 完成" -f $script:StepTotal) -Percent 100
 $elapsed = (Get-Date) - $script:StartTime
 Write-Host "`n打包完成" -ForegroundColor Green
@@ -858,18 +760,8 @@ Write-Host "`n提示：分发包解压后直接运行 Vane.exe；目标机需已
 
 Write-Progress -Id $script:ProgressId -Activity "Vane 打包" -Completed
 
-# 重新打包会结束运行中的实例（回写根 EXE 时），这里给一个按键直接拉起最新包。
-# 若同步时因替换文件结束过实例，已经自动拉起新构建：跳过提示，避免二次启动。
-$launchExe = if ($script:RootSynced) {
-    Join-Path $RepoRoot "Vane.exe"
-} else {
-    Join-Path $staging "Vane.exe"
-}
-if ($script:RestartAfterSync) {
-    Write-Note "已自动重启 Vane（原实例为替换文件而结束）"
-} else {
-    Invoke-LaunchPrompt -ExePath $launchExe
-}
+# 交互式终端下按 L 直接拉起刚打好的包。
+Invoke-LaunchPrompt -ExePath (Join-Path $staging "Vane.exe")
 exit 0
 
 } finally {
