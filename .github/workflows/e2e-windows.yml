@@ -133,9 +133,9 @@ jobs:
       - name: 安装 Bombadil
         run: |
           mkdir -p artifacts/bombadil
-          curl -L --fail --retry 3 -o artifacts/bombadil/bombadil https://github.com/antithesishq/bombadil/releases/download/v0.9.0/bombadil-x86_64-linux
-          chmod +x artifacts/bombadil/bombadil
-          artifacts/bombadil/bombadil --version | tee artifacts/bombadil/version.txt
+          curl -L --fail --retry 3 -o "$RUNNER_TEMP/bombadil" https://github.com/antithesishq/bombadil/releases/download/v0.9.0/bombadil-x86_64-linux
+          chmod +x "$RUNNER_TEMP/bombadil"
+          "$RUNNER_TEMP/bombadil" --version | tee artifacts/bombadil/version.txt
 
       - name: 启动带 Tauri mock 的前端预览
         run: |
@@ -155,7 +155,7 @@ jobs:
       - name: Bombadil 探索 20 秒
         run: |
           set +e
-          artifacts/bombadil/bombadil browser test \
+          "$RUNNER_TEMP/bombadil" browser test \
             --headless \
             --no-sandbox \
             --time-limit 20s \

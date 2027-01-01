@@ -408,33 +408,35 @@ impl KernelManager {
         let path = dir.join(&file_name);
         // 自愈：旧配置可能被历史 ACL 收紧锁死（Access denied）。
         // 删除走父目录的 FILE_DELETE_CHILD 权限，通常比改写文件可行。
+        // 生产路径禁止 OpenOptions 写打开，因此用删除探测代替可写性探测。
         if path.exists() {
-            let writable = tokio::fs::OpenOptions::new().write(true).open(&path).await;
-            if writable.is_err() {
-                tracing::warn!(
-                    target: "manager",
-                    "旧配置文件不可写，尝试删除后重建: {}",
-                    path.display()
-                );
-                #[cfg(windows)]
-                {
-                    // 先尝试清掉可能的只读属性与遗留 ACL 锁。
-                    // 用 quiet_command：GUI 宿主下不要弹黑色控制台窗口；
-                    // 同步子进程放到阻塞线程池，别占住 async worker。
-                    let target = path.display().to_string();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        crate::proc_util::quiet_command(std::path::Path::new("icacls"))
-                            .args([target.as_str(), "/reset"])
-                            .output()
-                    })
-                    .await;
-                }
-                if let Err(error) = tokio::fs::remove_file(&path).await {
+            if let Err(error) = tokio::fs::remove_file(&path).await {
+                if error.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(
                         target: "manager",
-                        "删除旧配置文件失败: {}: {error}",
+                        "旧配置文件不可写，尝试删除后重建: {}",
                         path.display()
                     );
+                    #[cfg(windows)]
+                    {
+                        // 先尝试清掉可能的只读属性与遗留 ACL 锁。
+                        // 用 quiet_command：GUI 宿主下不要弹黑色控制台窗口；
+                        // 同步子进程放到阻塞线程池，别占住 async worker。
+                        let target = path.display().to_string();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            crate::proc_util::quiet_command(std::path::Path::new("icacls"))
+                                .args([target.as_str(), "/reset"])
+                                .output()
+                        })
+                        .await;
+                    }
+                    if let Err(error) = tokio::fs::remove_file(&path).await {
+                        tracing::warn!(
+                            target: "manager",
+                            "删除旧配置文件失败: {}: {error}",
+                            path.display()
+                        );
+                    }
                 }
             }
         }

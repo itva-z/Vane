@@ -6,7 +6,7 @@
 //!
 //! Unix 上等价于 `0600`。其他平台保持可编译的空操作。
 
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 /// 把 `path` 收成仅所有者（及 Windows 上的 SYSTEM / Administrators）可访问。
@@ -31,10 +31,15 @@ pub fn write_owner_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 
     let result = (|| {
-        create_empty_exclusive(path)?;
-        restrict_to_owner(path)?;
-        std::fs::write(path, bytes)?;
-        Ok(())
+        let mut file = create_empty_exclusive(path)?;
+        let write_result = (|| {
+            restrict_to_owner(path)?;
+            file.write_all(bytes)?;
+            file.flush()?;
+            Ok(())
+        })();
+        drop(file);
+        write_result
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(path);
@@ -42,7 +47,7 @@ pub fn write_owner_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-fn create_empty_exclusive(path: &Path) -> io::Result<()> {
+fn create_empty_exclusive(path: &Path) -> io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -50,7 +55,7 @@ fn create_empty_exclusive(path: &Path) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path).map(|_| ())
+    options.open(path)
 }
 
 #[cfg(unix)]
