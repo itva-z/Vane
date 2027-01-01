@@ -309,6 +309,8 @@ pub(crate) async fn start_single_locked(
     // 只使用 mihomo：智能分流、DNS 和测速都建在这一套配置上。
     let kernel_id = "mihomo";
     let mut timing = ConnectTiming::start();
+    // 已持 lifecycle：若后台启动清理还没跑，由首次连接先做一次残留清理。
+    session::finish_startup_cleanup_locked(state).await;
     if tun {
         // TUN 需要管理员权限：内核交给提权助手托管。助手没起来时顺手弹一次 UAC，
         // 用户授权后直接继续连接，不需要先回设置页再点一次「连接」。

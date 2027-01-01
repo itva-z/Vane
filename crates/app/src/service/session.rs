@@ -125,7 +125,63 @@ pub async fn stop(state: &AppState) -> CommandResult<()> {
     stop_locked(state).await
 }
 
+/// 已持有 `lifecycle`：若启动残留仍待清理，先消费标记再 `stop_locked`。
+/// 清理失败只记日志，不阻止后续启动。
+pub(crate) async fn finish_startup_cleanup_locked(state: &AppState) {
+    if let Err(error) =
+        crate::startup_cleanup::run_if_pending(&state.startup_cleanup, || stop_locked(state)).await
+    {
+        tracing::warn!("清理残留系统代理失败: {}", error.message);
+    }
+}
+
+/// 后台启动清理：获取 `lifecycle` 后最多执行一次已持锁清理。
+pub(crate) async fn run_startup_cleanup(state: &AppState) {
+    if !state.startup_cleanup.is_pending() {
+        return;
+    }
+    let _lifecycle = state.lifecycle.lock().await;
+    finish_startup_cleanup_locked(state).await;
+}
+
+pub(crate) fn session_stamp(plan: &ActivePlan) -> crate::startup_cleanup::SessionStamp {
+    crate::startup_cleanup::SessionStamp {
+        api_secret: plan.api_secret.clone(),
+        port: plan.port,
+    }
+}
+
+pub(crate) async fn current_session_stamp(
+    state: &AppState,
+) -> Option<crate::startup_cleanup::SessionStamp> {
+    state.active_plan.lock().await.as_ref().map(session_stamp)
+}
+
+/// 内核放弃重启后：核对会话仍是旧会话，才停止并恢复系统代理。
+///
+/// 观察快照必须在获取 `lifecycle` 之前完成，避免持 `active_plan` 再去抢外层锁。
+pub(crate) async fn recover_kernel_gave_up(state: &AppState) {
+    let observed = current_session_stamp(state).await;
+    let _lifecycle = state.lifecycle.lock().await;
+    let still_gave_up = state.km.crash_report("mihomo").await.gave_up;
+    let current = current_session_stamp(state).await;
+    match crate::startup_cleanup::recover_gave_up_session(
+        still_gave_up,
+        observed,
+        current,
+        || async { stop_locked(state).await.map_err(|error| error.message) },
+    )
+    .await
+    {
+        Ok(true) => tracing::info!("内核放弃重启，已停止会话并恢复系统代理"),
+        Ok(false) => tracing::info!("内核放弃重启，但当前已不是旧会话，跳过停止"),
+        Err(error) => tracing::warn!("内核放弃重启后恢复系统代理失败: {error}"),
+    }
+}
+
 pub(crate) async fn stop_locked(state: &AppState) -> CommandResult<()> {
+    // 任意停止路径都结束启动清理义务，避免正常连接建立后再被后台任务误杀。
+    state.startup_cleanup.mark_done();
     crate::service::failover::invalidate_probes();
     state.health.stop();
     state.sites.pause();

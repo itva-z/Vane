@@ -113,6 +113,8 @@ pub struct AppState {
     pub config_epoch: std::sync::atomic::AtomicU64,
     /// 「磁盘上的 exe 更新了吗」的缓存（stat 每 2 秒一次太频繁）。
     pub stale_build_cache: crate::ttl_cache::TtlCache<bool>,
+    /// 启动残留清理的一次性门卫。`init` 默认为已完成；仅真实启动路径标为待清理。
+    pub startup_cleanup: crate::startup_cleanup::StartupCleanupGate,
 }
 
 /// 数据目录：%APPDATA%\Vane（设计文档 §6.3），旧版目录在启动时并入。
@@ -239,6 +241,7 @@ pub fn init(diagnostics: crate::diagnostics::DiagnosticLog) -> Result<AppState, 
         sysproxy_cache: crate::ttl_cache::TtlCache::new(std::time::Duration::from_secs(3)),
         config_epoch: std::sync::atomic::AtomicU64::new(0),
         stale_build_cache: crate::ttl_cache::TtlCache::new(std::time::Duration::from_secs(10)),
+        startup_cleanup: crate::startup_cleanup::StartupCleanupGate::done(),
     })
 }
 

@@ -38,12 +38,13 @@ pub(crate) use proxy::{
     reload_config, start_proxy_inner, start_proxy_with_mode, start_single_locked, stop_proxy_inner,
     NodePick,
 };
+pub(crate) use session::{recover_kernel_gave_up, run_startup_cleanup};
 pub(crate) use status::proxy_status_inner;
 pub use status::{CandidatePoolDto, ProxyStatusDto};
 pub(crate) use sysproxy::{clear_owned_system_proxy, read_system_proxy_cached};
 
 /// 停止路径上的运行时残留清理：脱敏配置归应用层，内核配置由 `km.stop()` 删除。
-/// 启动时的残留清理也走同一条 `session::stop` → `stop_locked` 路径。
+/// 启动时的残留清理走已持锁的 `session::stop_locked`，由一次性门卫保证最多一次。
 pub(crate) fn cleanup_runtime_artifacts(state: &crate::state::AppState) {
     crate::runtime_files::remove_runtime_config(&state.data_dir);
 }
