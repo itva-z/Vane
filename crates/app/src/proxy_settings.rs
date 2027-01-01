@@ -370,6 +370,7 @@ mod compatibility_tests {
             match OpenOptions::new()
                 .create(true)
                 .write(true)
+                .truncate(false)
                 .share_mode(0)
                 .open(&path)
             {
