@@ -20,7 +20,7 @@ pub(crate) const BYPASS: &str = "localhost;127.*;192.168.*;10.*;172.16.*;172.17.
 
 /// 恢复由本应用接管的系统代理。
 pub(crate) fn clear_owned_system_proxy(state: &AppState) -> Result<(), String> {
-    let result = crate::proxy_settings::restore(&state.db);
+    let result = crate::proxy_watch::restore(&state.db);
     // 代理状态可能已经变了：缓存必须失效，否则界面显示的是旧值。
     state.sysproxy_cache.invalidate();
     result
@@ -59,7 +59,7 @@ pub(crate) async fn set_system_proxy_inner(
         }
     }
     if enable {
-        crate::proxy_settings::enable(&state.db, &super::enhance::sysproxy_bypass(&state.db), port)
+        crate::proxy_watch::enable(&state.db, &super::enhance::sysproxy_bypass(&state.db), port)
             .map_err(|e| CommandError::new("SYSTEM_PROXY_FAILED", e))?;
         // 刚写过系统代理：缓存必须失效。
         state.sysproxy_cache.invalidate();

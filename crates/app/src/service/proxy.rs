@@ -266,7 +266,7 @@ pub(crate) async fn failover_away_from_nodes(state: &AppState, hidden: &[i64]) -
             if proxy_was_owned {
                 match crate::ports::load(&state.db) {
                     Ok(port) => {
-                        if let Err(error) = crate::proxy_settings::enable(
+                        if let Err(error) = crate::proxy_watch::enable(
                             &state.db,
                             &super::enhance::sysproxy_bypass(&state.db),
                             port,
@@ -447,7 +447,7 @@ pub(crate) async fn start_single_locked(
         }
     };
     let proxy_note = if takeover {
-        match crate::proxy_settings::enable(
+        match crate::proxy_watch::enable(
             &state.db,
             &super::enhance::sysproxy_bypass(&state.db),
             port,

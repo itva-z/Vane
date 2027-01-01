@@ -24,6 +24,7 @@ mod preset_import;
 mod probe_gate;
 mod probe_metrics;
 mod proxy_settings;
+mod proxy_watch;
 mod routing;
 mod runtime_config_summary;
 mod runtime_files;
@@ -63,6 +64,10 @@ use tauri::{
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 pub fn run() {
+    // 监视子进程必须最先分流：不能初始化 GUI、单实例锁、日志或启动残留清理。
+    if proxy_watch::run_if_requested() {
+        return;
+    }
     // 提权助手（--tun-host）只托管内核进程，不初始化界面、数据库和单实例锁：
     // 它是主程序的第二个进程，但不算"第二个实例"。
     if tun_host::run_helper_if_requested() {

@@ -8,13 +8,13 @@ const PREVIOUS: &str = "sysproxy.previous";
 const AUTO: &str = "sysproxy.auto";
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
-struct Snapshot {
-    enable: bool,
-    host: String,
-    port: u16,
-    bypass: String,
+pub(crate) struct Snapshot {
+    pub(crate) enable: bool,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) bypass: String,
     #[serde(default)]
-    raw_server: Option<String>,
+    pub(crate) raw_server: Option<String>,
 }
 impl From<sysproxy::Sysproxy> for Snapshot {
     fn from(p: sysproxy::Sysproxy) -> Self {
@@ -51,7 +51,7 @@ pub fn restore(db: &Database) -> Result<(), String> {
     restore_with(db, read_snapshot, |p| p.apply())
 }
 
-fn restore_with(
+pub(crate) fn restore_with(
     db: &Database,
     get: impl FnOnce() -> Result<Snapshot, String>,
     apply: impl FnOnce(&Snapshot) -> Result<(), String>,
@@ -360,6 +360,29 @@ mod compatibility_tests {
         }
         assert!(from_raw(true, "127.0.0.1:9000".into(), String::new()).is_owned_endpoint(9000));
     }
+    #[cfg(windows)]
+    fn lock_system_proxy_test() -> std::fs::File {
+        use std::fs::OpenOptions;
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = std::env::temp_dir().join("vane-sysproxy-test.lock");
+        let started = std::time::Instant::now();
+        loop {
+            match OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .share_mode(0)
+                .open(&path)
+            {
+                Ok(file) => return file,
+                Err(_) if started.elapsed() < std::time::Duration::from_secs(30) => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(error) => panic!("等待系统代理测试锁失败: {error}"),
+            }
+        }
+    }
+
     #[test]
     #[cfg(windows)]
     fn reads_current_windows_settings_without_modifying_them() {
@@ -370,6 +393,7 @@ mod compatibility_tests {
     #[test]
     #[cfg(windows)]
     fn windows_enable_then_restore_returns_to_previous_system_proxy() {
+        let _lock = lock_system_proxy_test();
         struct RestoreGuard {
             db: Database,
             original: sysproxy::Sysproxy,

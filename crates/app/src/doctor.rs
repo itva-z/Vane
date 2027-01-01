@@ -112,13 +112,13 @@ pub async fn repair(state: &AppState, id: &str) -> Result<String, String> {
             }
         },
         "system_proxy" => {
-            crate::proxy_settings::restore(&state.db)?;
+            crate::proxy_watch::restore(&state.db)?;
             Ok("已恢复原来的系统代理".into())
         }
         "sysproxy_takeover" => {
             let port = crate::ports::load(&state.db)?;
             crate::proxy_settings::set_auto_on_connect(&state.db, true)?;
-            crate::proxy_settings::enable(
+            crate::proxy_watch::enable(
                 &state.db,
                 &crate::service::enhance::sysproxy_bypass(&state.db),
                 port,
