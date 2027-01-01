@@ -24,7 +24,7 @@ bash scripts/check.sh
 
 该脚本等价于 CI 的测试阶段，依次执行：
 
-1. 校验 `crates/app/src/` 及其子目录中带 `mod tests` 的模块都有 `crates/app/tests/` 下的 `#[path]` 镜像
+1. 校验 `crates/app/src/` 及其子目录中带 `mod tests`、`#[test]` 或 `#[tokio::test]` 的模块都有 `crates/app/tests/` 下的 `#[path]` 镜像（`scripts/check-app-test-mirrors.sh`，CI 的 linux 快速门禁也会跑）
 2. 前端 `typecheck` 与 `lint`（缺少 `crates/app/ui/node_modules` 时直接失败，不再静默跳过）
 3. 静态防回退与自测：生产代码不得绕过 `write_protected_config` / `write_owner_only` 直接写 `*-current.json`；未认证网络流不得使用无界 `read_line()`；注入违规样本必须失败。同时核对清单与 `patch/` 目录一致
 4. 错误码与 `error.rs` 的 `CODE_TABLE` 一致性
@@ -62,7 +62,7 @@ npm --prefix crates/app/ui ci
 - [ ] `crates/app/tests/node_health.rs`：熔断阈值、半开重开、冷却窗口边界（确定性时钟）
 - [ ] `crates/app/tests/scheduler_sim.rs`：节点抖动不换线、主节点失败切备节点、全灭退化与恢复、冷却窗口内跳过熔断节点
 - [ ] GitHub Actions `windows-latest` 工作流：前端 typecheck/lint/build、`cargo fmt`、Clippy、geo 数据 SHA-256、`cargo test --workspace`
-- [ ] GitHub Actions `ubuntu-latest`：`cargo check -p vane-core-manager -p vane-sfx`（拦截 `cfg(windows)` / `cfg(unix)` 分叉回归）
+- [ ] GitHub Actions `ubuntu-latest`：app 单元测试镜像检查、静态防回退，以及 `cargo check -p vane-core-manager -p vane-sfx`（拦截 `cfg(windows)` / `cfg(unix)` 分叉回归）
 - [ ] GitHub Actions Windows E2E：真实 `vane-sfx` 解压/恢复/拒穿越、Playwright 前端截图、ACL 与 TUN 测试，并上传 Artifact
 - [ ] GitHub Actions Ubuntu Bombadil：对前端 preview 做短时探索（官方二进制不支持 Windows）
 

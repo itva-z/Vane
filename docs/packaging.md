@@ -147,7 +147,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-sfx.ps1
 
 `.github/workflows/release-draft.yml` 只接受手动 `workflow_dispatch`，不会在普通 push 上运行，也不会自动公开发布。
 
-在仓库 Actions 页选择 **Draft Release**，填入 `version`（如 `0.9.3`）和 `tag`（如 `v0.9.3`）后运行。工作流在 `windows-latest` 上先跑前端 / Rust / 静态门禁，再执行 `scripts/fetch-kernels.ps1`（钉住随包 mihomo `v1.19.36`）、`scripts/package.ps1` 与 `scripts/make-sfx.ps1`，校验 ZIP 与 `.sha256` 匹配后，创建 **Draft** Release（`prerelease: false`）并上传：
+在仓库 Actions 页选择 **Draft Release**，填入 `version`（如 `0.9.3`）和 `tag`（如 `v0.9.3`）后运行。工作流会先确认 `inputs.version` 与 `Cargo.toml`、`crates/app/tauri.conf.json`、`crates/app/ui/package.json` 完全一致，再在 `windows-latest` 上跑前端 / Rust / 静态门禁，随后执行 `scripts/fetch-kernels.ps1`（钉住随包 mihomo `v1.19.36`）、`scripts/package.ps1` 与 `scripts/make-sfx.ps1`，校验 ZIP 与 `.sha256` 匹配后，以 `--target` 指向当前构建提交创建 **Draft** Release（`prerelease: false`）并上传：
 
 - `Vane-<版本>-win-x64-<时间戳>.zip`
 - 同名 `.zip.sha256`
