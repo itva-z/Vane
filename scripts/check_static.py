@@ -12,6 +12,15 @@ import subprocess
 import sys
 import tempfile
 
+
+def configure_stdio() -> None:
+    """Force UTF-8 so Windows cp1252 consoles can print the gate's Chinese messages."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8")
+
+
 MANAGER_REL = "crates/core-manager/src/manager.rs"
 CORE_MANAGER_SRC_PREFIX = "crates/core-manager/src/"
 FILE_ACL_REL = "crates/core-manager/src/file_acl.rs"
@@ -1046,6 +1055,7 @@ def run_self_test(repo_root: pathlib.Path) -> int:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     if clean.returncode != 0:
         print("  干净树静态门禁失败，自测中止", file=sys.stderr)
@@ -1082,6 +1092,7 @@ def run_self_test(repo_root: pathlib.Path) -> int:
                 check=False,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
             )
             if result.returncode == 0:
                 print(f"  违规样本 {name} 未被拦截", file=sys.stderr)
@@ -1097,6 +1108,7 @@ def run_self_test(repo_root: pathlib.Path) -> int:
 
 
 def main() -> int:
+    configure_stdio()
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=os.environ.get("CHECK_STATIC_ROOT", "."))
     parser.add_argument("--self-test", action="store_true")

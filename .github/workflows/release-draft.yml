@@ -25,6 +25,9 @@ env:
   AR_x86_64_pc_windows_gnu: ar
   # 随包内核钉在当前准备发布的正式版，避免 latest 漂移。
   MIHOMO_VERSION: v1.19.36
+  # Windows runner 上 Python stdout/stderr 默认是 cp1252，门禁脚本打印中文会崩。
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
 
 jobs:
   draft-release:
