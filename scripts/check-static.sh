@@ -8,9 +8,14 @@
 #   fs::write / File::create / File::create_new / File::options / OpenOptions /
 #   fs::copy / fs::rename，以及 write/File/OpenOptions 别名、这些 API 的函数指针
 #   绑定、带空白的 ::，还有 include!("...") 拉入的同规则代码。
-#   manager.rs 仅唯一的 write_protected_config 可写运行期配置；
-#   file_acl.rs 仅 write_owner_only / create_empty_exclusive；
-#   updater.rs / app_update.rs 仅内核与更新包落盘函数；
+#   白名单按函数实际原语收窄，且每个白名单函数必须唯一定义：
+#   manager.rs 仅 write_protected_config；
+#   file_acl.rs 仅 write_owner_only / create_empty_exclusive（后者仅 OpenOptions）；
+#   updater.rs 的 install_verified_archive 仅 rename，
+#   download_with_resume 仅 File::create / OpenOptions，
+#   extract_kernel_exe 仅 File::create；
+#   app_update.rs 的 extract_package 仅 File::create。
+#   非受保护写盘白名单函数体内禁止出现 current.json / runtime-config.yaml。
 #   sync_geo_assets 复制 geo 数据仍放行。
 # - 其他生产代码不得用上述写盘形式直接写 *-current.json。
 # - 本门禁按源码文本匹配，不展开宏，也不跟踪跨函数传递的路径变量。

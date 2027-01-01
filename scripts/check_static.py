@@ -65,15 +65,29 @@ INCLUDE_RE = re.compile(r"\binclude\s*!")
 RUNTIME_CONFIG_RE = re.compile(r"current\.json|runtime-config\.ya?ml")
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-CORE_MANAGER_ALLOW_FNS: dict[str, tuple[re.Pattern[str], ...]] = {
-    MANAGER_REL: (FN_WRITE_PROTECTED_RE,),
-    FILE_ACL_REL: (FN_WRITE_OWNER_ONLY_RE, FN_CREATE_EMPTY_RE),
-    UPDATER_REL: (
-        FN_INSTALL_VERIFIED_RE,
-        FN_DOWNLOAD_RESUME_RE,
-        FN_EXTRACT_KERNEL_RE,
+# 白名单按干净树上该函数实际用到的写盘原语收窄。
+# protected=True 表示受保护写盘路径，函数体允许出现运行期配置名。
+CORE_MANAGER_ALLOW_FNS: dict[str, tuple[tuple[re.Pattern[str], str, frozenset[str], bool], ...]] = {
+    MANAGER_REL: (
+        (FN_WRITE_PROTECTED_RE, "write_protected_config", frozenset(), True),
     ),
-    APP_UPDATE_REL: (FN_EXTRACT_PACKAGE_RE,),
+    FILE_ACL_REL: (
+        (FN_WRITE_OWNER_ONLY_RE, "write_owner_only", frozenset(), True),
+        (FN_CREATE_EMPTY_RE, "create_empty_exclusive", frozenset({"OpenOptions"}), True),
+    ),
+    UPDATER_REL: (
+        (FN_INSTALL_VERIFIED_RE, "install_verified_archive", frozenset({"rename"}), False),
+        (
+            FN_DOWNLOAD_RESUME_RE,
+            "download_with_resume",
+            frozenset({"create", "OpenOptions"}),
+            False,
+        ),
+        (FN_EXTRACT_KERNEL_RE, "extract_kernel_exe", frozenset({"create"}), False),
+    ),
+    APP_UPDATE_REL: (
+        (FN_EXTRACT_PACKAGE_RE, "extract_package", frozenset({"create"}), False),
+    ),
 }
 
 
@@ -267,8 +281,8 @@ def _split_use_items(grouped: str) -> list[str]:
     return [part.strip() for part in grouped.split(",") if part.strip()]
 
 
-def fs_import_aliases(code: str) -> tuple[set[str], set[str], set[str]]:
-    write_aliases: set[str] = set()
+def fs_import_aliases(code: str) -> tuple[dict[str, str], set[str], set[str]]:
+    write_aliases: dict[str, str] = {}
     file_aliases: set[str] = set()
     open_aliases: set[str] = set()
     for match in USE_FS_ITEM_RE.finditer(code):
@@ -277,7 +291,7 @@ def fs_import_aliases(code: str) -> tuple[set[str], set[str], set[str]]:
         for item in items:
             write_as = WRITE_AS_RE.match(item)
             if write_as:
-                write_aliases.add(write_as.group(1))
+                write_aliases[write_as.group(1)] = "write"
                 continue
             file_as = FILE_AS_RE.match(item)
             if file_as:
@@ -288,63 +302,92 @@ def fs_import_aliases(code: str) -> tuple[set[str], set[str], set[str]]:
                 open_aliases.add(open_as.group(1))
                 continue
             if item in IMPORTED_WRITE_FNS:
-                write_aliases.add(item)
+                write_aliases[item] = item
                 continue
             if item == "File":
                 file_aliases.add("File")
                 continue
             if grouped is not None:
-                write_aliases.update(GROUP_WRITE_ALIAS_RE.findall(item))
+                for alias in GROUP_WRITE_ALIAS_RE.findall(item):
+                    write_aliases[alias] = "write"
                 file_aliases.update(GROUP_FILE_ALIAS_RE.findall(item))
                 open_aliases.update(GROUP_OPEN_ALIAS_RE.findall(item))
+                for imported in IMPORTED_WRITE_FNS:
+                    if re.search(rf"\b{imported}\b", item) and " as " not in item:
+                        write_aliases[imported] = imported
     for match in TYPE_FILE_ALIAS_RE.finditer(code):
         file_aliases.add(match.group(1))
     return write_aliases, file_aliases, open_aliases
 
 
-def _is_write_path(expr: str, file_aliases: set[str], write_aliases: set[str]) -> bool:
+def _write_path_primitive(
+    expr: str, file_aliases: set[str], write_aliases: dict[str, str]
+) -> str | None:
     value = expr.strip()
     if value in write_aliases:
-        return True
-    if value in {
-        "std::fs::write",
-        "tokio::fs::write",
-        "fs::write",
-        "std::fs::copy",
-        "tokio::fs::copy",
-        "fs::copy",
-        "std::fs::rename",
-        "tokio::fs::rename",
-        "fs::rename",
-        "std::fs::File::create",
-        "tokio::fs::File::create",
-        "fs::File::create",
-        "File::create",
-        "std::fs::File::create_new",
-        "tokio::fs::File::create_new",
-        "fs::File::create_new",
-        "File::create_new",
-        "std::fs::File::options",
-        "tokio::fs::File::options",
-        "fs::File::options",
-        "File::options",
-    }:
-        return True
+        return write_aliases[value]
+    mapping = {
+        "std::fs::write": "write",
+        "tokio::fs::write": "write",
+        "fs::write": "write",
+        "std::fs::copy": "copy",
+        "tokio::fs::copy": "copy",
+        "fs::copy": "copy",
+        "std::fs::rename": "rename",
+        "tokio::fs::rename": "rename",
+        "fs::rename": "rename",
+        "std::fs::File::create": "create",
+        "tokio::fs::File::create": "create",
+        "fs::File::create": "create",
+        "File::create": "create",
+        "std::fs::File::create_new": "create_new",
+        "tokio::fs::File::create_new": "create_new",
+        "fs::File::create_new": "create_new",
+        "File::create_new": "create_new",
+        "std::fs::File::options": "options",
+        "tokio::fs::File::options": "options",
+        "fs::File::options": "options",
+        "File::options": "options",
+    }
+    if value in mapping:
+        return mapping[value]
     for alias in file_aliases:
-        if value in {f"{alias}::create", f"{alias}::create_new", f"{alias}::options"}:
-            return True
-    return False
+        if value == f"{alias}::create":
+            return "create"
+        if value == f"{alias}::create_new":
+            return "create_new"
+        if value == f"{alias}::options":
+            return "options"
+    return None
 
 
 def fn_ptr_aliases(
-    code: str, file_aliases: set[str], write_aliases: set[str]
-) -> set[str]:
-    aliases: set[str] = set()
+    code: str, file_aliases: set[str], write_aliases: dict[str, str]
+) -> dict[str, str]:
+    aliases: dict[str, str] = {}
     for match in LET_BIND_RE.finditer(code):
         name, rhs = match.group(1), match.group(2)
-        if _is_write_path(rhs, file_aliases, write_aliases):
-            aliases.add(name)
+        primitive = _write_path_primitive(rhs, file_aliases, write_aliases)
+        if primitive:
+            aliases[name] = primitive
     return aliases
+
+
+def classify_write_snippet(snippet: str) -> str:
+    text = snippet.strip()
+    if "rename" in text:
+        return "rename"
+    if "copy" in text:
+        return "copy"
+    if "create_new" in text:
+        return "create_new"
+    if "options" in text:
+        return "options"
+    if "create" in text:
+        return "create"
+    if "OpenOptions" in text:
+        return "OpenOptions"
+    return "write"
 
 
 class WriteContext:
@@ -354,29 +397,30 @@ class WriteContext:
         self.file_aliases = file_aliases
         self.open_aliases = open_aliases
         self.fn_ptrs = fn_ptr_aliases(stripped, file_aliases, write_aliases)
-        self.call_aliases = write_aliases | self.fn_ptrs
+        self.call_aliases = {**write_aliases, **self.fn_ptrs}
 
 
-def iter_write_matches(code: str, ctx: WriteContext) -> list[tuple[int, str]]:
-    hits: list[tuple[int, str]] = []
+def iter_write_matches(code: str, ctx: WriteContext) -> list[tuple[int, str, str]]:
+    hits: list[tuple[int, str, str]] = []
     for match in WRITE_RE.finditer(code):
-        hits.append((match.start(), match.group(0)))
+        snippet = match.group(0)
+        hits.append((match.start(), snippet, classify_write_snippet(snippet)))
     for alias in sorted(ctx.file_aliases):
         alias_re = re.compile(
-            rf"\b{re.escape(alias)}::(?:create|create_new|options)\s*\("
+            rf"\b{re.escape(alias)}::(create|create_new|options)\s*\("
         )
         for match in alias_re.finditer(code):
-            hits.append((match.start(), match.group(0)))
+            hits.append((match.start(), match.group(0), match.group(1)))
     for alias in sorted(ctx.open_aliases):
         alias_re = re.compile(rf"\b{re.escape(alias)}\b")
         for match in alias_re.finditer(code):
-            hits.append((match.start(), match.group(0)))
-    for alias in sorted(ctx.call_aliases):
+            hits.append((match.start(), match.group(0), "OpenOptions"))
+    for alias, primitive in sorted(ctx.call_aliases.items()):
         if not IDENT_RE.match(alias):
             continue
         alias_re = re.compile(rf"(?<![:\w.]){re.escape(alias)}\s*\(")
         for match in alias_re.finditer(code):
-            hits.append((match.start(), match.group(0)))
+            hits.append((match.start(), match.group(0), primitive))
     hits.sort(key=lambda item: item[0])
     return hits
 
@@ -400,11 +444,49 @@ def is_core_manager_prod(rel: str) -> bool:
     return rel.startswith(CORE_MANAGER_SRC_PREFIX) and not is_skipped_rel(rel)
 
 
-def allowed_write_spans(rel: str, stripped: str) -> list[tuple[int, int]]:
-    spans: list[tuple[int, int]] = []
-    for pattern in CORE_MANAGER_ALLOW_FNS.get(rel, ()):
-        spans.extend(function_spans(stripped, pattern))
-    return spans
+def allowed_write_entries(
+    rel: str, stripped: str
+) -> list[tuple[tuple[int, int], frozenset[str], bool, str]]:
+    entries: list[tuple[tuple[int, int], frozenset[str], bool, str]] = []
+    for pattern, name, primitives, protected in CORE_MANAGER_ALLOW_FNS.get(rel, ()):
+        for span in function_spans(stripped, pattern):
+            entries.append((span, primitives, protected, name))
+    return entries
+
+
+def primitive_allowed_at(
+    index: int,
+    primitive: str,
+    entries: list[tuple[tuple[int, int], frozenset[str], bool, str]],
+) -> bool:
+    for (start, end), primitives, _protected, _name in entries:
+        if start <= index < end and primitive in primitives:
+            return True
+    return False
+
+
+def check_whitelist_defs(rel: str, stripped: str, violations: list[str]) -> None:
+    for pattern, name, _primitives, _protected in CORE_MANAGER_ALLOW_FNS.get(rel, ()):
+        defs = list(pattern.finditer(stripped))
+        spans = function_spans(stripped, pattern)
+        if len(defs) != 1 or len(spans) != 1:
+            violations.append(
+                f"{rel}: 生产代码必须恰好有一个 {name} 定义，实际 {len(defs)} 个"
+            )
+
+
+def check_whitelist_runtime_config(
+    rel: str, commentless: str, violations: list[str]
+) -> None:
+    for pattern, name, _primitives, protected in CORE_MANAGER_ALLOW_FNS.get(rel, ()):
+        if protected:
+            continue
+        for start, end in function_spans(commentless, pattern):
+            body = commentless[start:end]
+            if RUNTIME_CONFIG_RE.search(body):
+                violations.append(
+                    f"{rel}: 非受保护写盘白名单函数 {name} 禁止出现运行期配置名"
+                )
 
 
 def prepare_source(raw: str) -> tuple[str, str, str, list[str], list[str], list[str]]:
@@ -433,22 +515,18 @@ def scan_write_rules(
 ) -> None:
     ctx = WriteContext(stripped)
     core_manager = is_core_manager_prod(rule_rel)
-    allow_spans = allowed_write_spans(rule_rel, stripped) if core_manager else []
+    allow_entries = allowed_write_entries(rule_rel, stripped) if core_manager else []
     geo_spans = (
         function_spans(stripped, FN_SYNC_GEO_RE) if rule_rel == MANAGER_REL else []
     )
 
-    if rule_rel == MANAGER_REL:
-        defs = list(FN_WRITE_PROTECTED_RE.finditer(stripped))
-        spans = function_spans(stripped, FN_WRITE_PROTECTED_RE)
-        if len(defs) != 1 or len(spans) != 1:
-            violations.append(
-                f"{rel}: 生产代码必须恰好有一个 write_protected_config 定义，实际 {len(defs)} 个"
-            )
+    if rel in CORE_MANAGER_ALLOW_FNS:
+        check_whitelist_defs(rel, stripped, violations)
+        check_whitelist_runtime_config(rel, commentless, violations)
 
     if core_manager:
-        for index, snippet in iter_write_matches(stripped, ctx):
-            if in_spans(index, allow_spans):
+        for index, snippet, primitive in iter_write_matches(stripped, ctx):
+            if primitive_allowed_at(index, primitive, allow_entries):
                 continue
             line_no = stripped.count("\n", 0, index) + 1
             if COPY_RE.search(snippet):
@@ -890,6 +968,66 @@ fn leak(path: &Path) {
     let _ = F::create(path);
 }
 """,
+    "whitelist-unallowed-primitive": {
+        MANAGER_REL: CLEAN_MANAGER,
+        UPDATER_REL: """\
+fn install_verified_archive(src: &std::path::Path, dst: &std::path::Path) {
+    let _ = std::fs::rename(src, dst);
+    let _ = std::fs::write(dst, b"{}");
+}
+
+async fn download_with_resume(dest: &std::path::Path) {
+    let _ = tokio::fs::File::create(dest);
+    let _ = tokio::fs::OpenOptions::new();
+}
+
+fn extract_kernel_exe(dest: &std::path::Path) {
+    let _ = std::fs::File::create(dest);
+}
+""",
+    },
+    "whitelist-duplicate-def": {
+        MANAGER_REL: CLEAN_MANAGER,
+        UPDATER_REL: """\
+fn install_verified_archive(src: &std::path::Path, dst: &std::path::Path) {
+    let _ = std::fs::rename(src, dst);
+}
+
+async fn download_with_resume(dest: &std::path::Path) {
+    let _ = tokio::fs::File::create(dest);
+    let _ = tokio::fs::OpenOptions::new();
+}
+
+fn extract_kernel_exe(dest: &std::path::Path) {
+    let _ = std::fs::File::create(dest);
+}
+
+mod leak_inner {
+    fn install_verified_archive(path: &std::path::Path) {
+        let _ = std::fs::write(path, b"{}");
+    }
+}
+""",
+    },
+    "whitelist-runtime-config": {
+        MANAGER_REL: CLEAN_MANAGER,
+        UPDATER_REL: """\
+fn install_verified_archive(src: &std::path::Path, dst: &std::path::Path) {
+    let qa_name = "mihomo-current.json";
+    let _ = (qa_name, std::fs::rename(src, dst));
+}
+
+async fn download_with_resume(dest: &std::path::Path) {
+    let _ = dest.with_file_name("runtime-config.yaml");
+    let _ = tokio::fs::File::create(dest);
+    let _ = tokio::fs::OpenOptions::new();
+}
+
+fn extract_kernel_exe(dest: &std::path::Path) {
+    let _ = std::fs::File::create(dest);
+}
+""",
+    },
 }
 
 
