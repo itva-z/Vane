@@ -11,7 +11,7 @@
     已存在的文件会被覆盖。
 
 .PARAMETER Version
-    mihomo 版本 tag（如 v1.19.33）。默认 latest。
+    mihomo 版本 tag（如 v1.19.36）。默认 latest。
 
 .PARAMETER Dest
     目标目录，默认为仓库根的 kernels/。
@@ -23,7 +23,7 @@
     powershell -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1 -Version v1.19.33
+    powershell -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1 -Version v1.19.36
 #>
 param(
     [string]$Version = "latest",
@@ -97,13 +97,35 @@ $release = if ($Version -eq "latest") {
     Get-GitHubJson "https://api.github.com/repos/$repo/releases/tags/$Version"
 }
 
+# 优先标准包 mihomo-windows-amd64-<tag>.zip。GitHub 资产列表里 go120 / v1 / v2
+# 变体往往排在前面，若只取第一个 *windows-amd64*.zip 会装到非默认构建。
+# 选择规则与 crates/core-manager/src/updater.rs 的 pick_asset 对齐：跳过
+# compatible 与 go1xx，标准包缺失时再回退 compatible。
+$tag = [string]$release.tag_name
 $asset = $release.assets |
-    Where-Object {
-        $_.name -like "*windows-amd64*" -and
-        $_.name -like "*.zip" -and
-        $_.name -notlike "*compatible*"
-    } |
+    Where-Object { $_.name -eq "mihomo-windows-amd64-$tag.zip" } |
     Select-Object -First 1
+if (-not $asset) {
+    $asset = $release.assets |
+        Where-Object {
+            $_.name -like "*windows-amd64*" -and
+            $_.name -like "*.zip" -and
+            $_.name -notlike "*compatible*" -and
+            $_.name -notlike "*go1*" -and
+            $_.name -notlike "*-v1-*" -and
+            $_.name -notlike "*-v2-*" -and
+            $_.name -notlike "*-v3-*"
+        } |
+        Select-Object -First 1
+}
+if (-not $asset) {
+    $asset = $release.assets |
+        Where-Object {
+            $_.name -like "*windows-amd64*" -and
+            $_.name -like "*.zip"
+        } |
+        Select-Object -First 1
+}
 if (-not $asset) {
     throw "版本 $($release.tag_name) 中没有 windows-amd64 资产"
 }

@@ -1,6 +1,7 @@
 //! Vane 桌面外壳：Tauri 2 + Vue 3 + WebView2。
 mod app_cleanup;
 mod autostart;
+mod build_stamp;
 mod commands;
 mod connect_timing;
 mod connections;
@@ -21,8 +22,10 @@ mod policy_runner;
 mod ports;
 mod preset_import;
 mod probe_gate;
+mod probe_metrics;
 mod proxy_settings;
 mod routing;
+mod runtime_config_summary;
 mod runtime_files;
 mod selection;
 mod service;

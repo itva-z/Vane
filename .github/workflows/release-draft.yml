@@ -1,0 +1,220 @@
+# 手动构建 Windows 便携包 / 单文件，并创建未签名 Draft Release。
+# 不在 push / pull_request 上运行，也不会把 Release 标成公开。
+name: Draft Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号，例如 0.9.3
+        required: true
+        type: string
+      tag:
+        description: Git 标签，例如 v0.9.3
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  VANE_GEN_DIR: ${{ github.workspace }}\target\gen-schemas
+  VANE_SKIP_UI_BUILD: "1"
+  CC_x86_64_pc_windows_gnu: gcc
+  AR_x86_64_pc_windows_gnu: ar
+  # 随包内核钉在当前准备发布的正式版，避免 latest 漂移。
+  MIHOMO_VERSION: v1.19.36
+
+jobs:
+  draft-release:
+    name: windows-latest draft release
+    runs-on: windows-latest
+    steps:
+      - name: 校验输入
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          $version = $env:VERSION.Trim()
+          $tag = $env:TAG.Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "version 必须是 x.y.z，实际: $version"
+          }
+          if ($tag -ne "v$version") {
+            throw "tag 必须等于 v<version>，期望 v$version，实际: $tag"
+          }
+          Write-Host "准备构建 $tag"
+
+      - name: 下载源码归档
+        shell: pwsh
+        env:
+          ARCHIVE_URL: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "vane-source.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "vane-source"
+          curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 600 -sS -o $archive $env:ARCHIVE_URL
+          if ($LASTEXITCODE -ne 0) { throw "下载源码归档失败" }
+          if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $source = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
+          if (-not $source) { throw "源码归档为空" }
+          Get-ChildItem -LiteralPath $source.FullName -Force | Move-Item -Destination $env:GITHUB_WORKSPACE -Force
+          Write-Host "源码已展开到 $env:GITHUB_WORKSPACE"
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: crates/app/ui/package-lock.json
+
+      - name: 安装 MinGW（GNU 工具链链接与 C 依赖需要）
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+          path-type: inherit
+
+      - name: 读取固定工具链
+        id: toolchain
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml | head -1)
+          if [ -z "$channel" ]; then
+            echo "rust-toolchain.toml 缺少 channel" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "使用工具链：$channel"
+
+      - name: 安装 Rust（版本取自 rust-toolchain.toml）
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: 前端依赖
+        run: npm --prefix crates/app/ui ci
+
+      - name: 前端类型检查
+        run: npm --prefix crates/app/ui run typecheck
+
+      - name: 前端 lint
+        run: npm --prefix crates/app/ui run lint
+
+      - name: 构建前端
+        run: npm --prefix crates/app/ui run build
+
+      - name: 静态门禁
+        shell: bash
+        run: |
+          bash scripts/check-static.sh
+          bash scripts/check-static.sh --self-test
+          bash scripts/check-tauri-patch.sh
+
+      - name: 格式检查
+        run: cargo fmt --all -- --check
+
+      - name: Clippy（警告即失败）
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 拉取随包内核与 geo 数据
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1 -Version $env:MIHOMO_VERSION
+          if (-not (Test-Path -LiteralPath "kernels/mihomo.exe")) { throw "缺少 kernels/mihomo.exe" }
+          if (-not (Test-Path -LiteralPath "kernels/geoip.dat")) { throw "缺少 kernels/geoip.dat" }
+          if (-not (Test-Path -LiteralPath "kernels/geosite.dat")) { throw "缺少 kernels/geosite.dat" }
+          $stamp = (Get-Content -LiteralPath "kernels/.mihomo-version" -Raw).Trim()
+          if ($stamp -ne $env:MIHOMO_VERSION) {
+            throw "内核版本记录不是 $($env:MIHOMO_VERSION)，实际: $stamp"
+          }
+
+      - name: 测试
+        run: cargo test --workspace
+
+      - name: app 单元测试编译门禁
+        run: cargo test -p vane-app --lib --no-run
+
+      - name: 打包便携 ZIP
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Version $env:VERSION -NoLaunchPrompt -Force
+
+      - name: 打包单文件 EXE
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-sfx.ps1
+
+      - name: 校验产物与 SHA256
+        id: artifacts
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $zip = Get-ChildItem -LiteralPath dist -Filter "Vane-$($env:VERSION)-win-x64-*.zip" |
+            Where-Object { $_.Name -notlike "*.sha256" } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $zip) { throw "未找到 dist/Vane-$($env:VERSION)-win-x64-*.zip" }
+          $shaPath = "$($zip.FullName).sha256"
+          $exePath = [System.IO.Path]::ChangeExtension($zip.FullName, ".exe")
+          if (-not (Test-Path -LiteralPath $shaPath)) { throw "缺少 $($zip.Name).sha256" }
+          if (-not (Test-Path -LiteralPath $exePath)) { throw "缺少同名自解压 exe" }
+          $expected = ((Get-Content -LiteralPath $shaPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) {
+            throw "SHA256 不匹配：期望 $expected，实际 $actual"
+          }
+          Write-Host "ZIP $($zip.Name) SHA256 校验通过"
+          Write-Host "EXE $([System.IO.Path]::GetFileName($exePath))"
+          "zip=$($zip.FullName)" >> $env:GITHUB_OUTPUT
+          "sha=$shaPath" >> $env:GITHUB_OUTPUT
+          "exe=$exePath" >> $env:GITHUB_OUTPUT
+          "zip_name=$($zip.Name)" >> $env:GITHUB_OUTPUT
+
+      - name: 创建未签名 Draft Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+          ZIP: ${{ steps.artifacts.outputs.zip }}
+          SHA: ${{ steps.artifacts.outputs.sha }}
+          EXE: ${{ steps.artifacts.outputs.exe }}
+          ZIP_NAME: ${{ steps.artifacts.outputs.zip_name }}
+        run: |
+          $notes = @(
+            "Vane $($env:VERSION) 草稿（未签名）",
+            "",
+            "本 Release 由 GitHub Actions 手动触发构建，产物未做代码签名。请在核对后再决定是否公开发布。",
+            "",
+            "## 资产",
+            "",
+            "- ``$($env:ZIP_NAME)``：Windows x64 便携包",
+            "- ``$($env:ZIP_NAME).sha256``：便携包 SHA-256（自更新校验用）",
+            "- 同名 ``.exe``：单文件自解压包",
+            "",
+            "## 说明",
+            "",
+            "- 目标机器需预装 WebView2 Runtime。",
+            "- 应用内「检查更新」按 ``Vane-<版本>-win-x64-*.zip`` 与同名 ``.sha256`` 匹配，二者缺一不可。",
+            "- 随包 mihomo 内核版本：$($env:MIHOMO_VERSION)。"
+          ) -join "`n"
+          $notesFile = Join-Path $env:RUNNER_TEMP "vane-release-notes.md"
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
+          gh release create $env:TAG `
+            --draft `
+            --title "Vane $($env:VERSION)" `
+            --notes-file $notesFile `
+            $env:ZIP $env:SHA $env:EXE
+          if ($LASTEXITCODE -ne 0) { throw "创建 Draft Release 失败" }
+          Write-Host "已创建未签名 Draft Release $($env:TAG)"

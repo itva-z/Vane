@@ -142,3 +142,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-sfx.ps1
 外壳以静态 CRT 构建，除系统 DLL 外不依赖其他文件，因此只需分发这一个 exe。后续自更新会替换 `%LOCALAPPDATA%\Vane\app\*` 下的实例。
 
 新版启动时会删除同级目录下的旧版本解压副本（仅当自身就在 `Vane\app\<哈希>\` 下运行时生效）。目录名不会因自更新改名，想回退时先删掉该目录再运行旧的单文件 exe。
+
+## GitHub Actions 草稿发布
+
+`.github/workflows/release-draft.yml` 只接受手动 `workflow_dispatch`，不会在普通 push 上运行，也不会自动公开发布。
+
+在仓库 Actions 页选择 **Draft Release**，填入 `version`（如 `0.9.3`）和 `tag`（如 `v0.9.3`）后运行。工作流在 `windows-latest` 上先跑前端 / Rust / 静态门禁，再执行 `scripts/fetch-kernels.ps1`（钉住随包 mihomo `v1.19.36`）、`scripts/package.ps1` 与 `scripts/make-sfx.ps1`，校验 ZIP 与 `.sha256` 匹配后，创建 **Draft** Release（`prerelease: false`）并上传：
+
+- `Vane-<版本>-win-x64-<时间戳>.zip`
+- 同名 `.zip.sha256`
+- 同名 `.exe`
+
+产物未签名。确认无误后再在 GitHub 上将草稿改为正式 Release。本工作流不会改仓库里的版本号，也不会代替人工打 tag 之外的发布决策。

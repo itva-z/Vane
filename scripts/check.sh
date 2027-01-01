@@ -8,8 +8,11 @@
 # 依赖会 STATUS_ENTRYPOINT_NOT_FOUND），所以 app 的单元测试默认不参与 `cargo test`。
 # 纯逻辑模块通过 tests/*.rs 的 `#[path]` 镜像参与运行，其余至少做一次编译检查，
 # 避免再次出现「测试代码悄悄腐烂、连编译都过不了还没人发现」。
-# 另含静态防回退：manager.rs 生产代码禁止绕过 write_protected_config 的写盘调用，
-# 禁止生产代码绕过 write_protected_config 写 *-current.json，
+# 镜像检查覆盖 crates/app/src/ 及其子目录；确实无法镜像的文件列入白名单并注明原因。
+# 另含静态防回退：crates/core-manager/src 生产代码禁止绕过受保护写入的写盘
+# （manager.rs 仅 write_protected_config；file_acl.rs 仅 write_owner_only /
+# create_empty_exclusive；updater.rs / app_update.rs 按函数收窄白名单），
+# 禁止生产代码绕过受保护写入写 *-current.json，
 # 禁止未认证网络流使用无界 read_line()。
 # 静态门禁自测会注入违规样本；Tauri 补丁清单必须与 patch/ 目录一致。
 set -euo pipefail
@@ -21,14 +24,31 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 echo "==> 校验 app 单元测试镜像"
 missing=0
-for src in crates/app/src/*.rs; do
-    mod=$(basename "$src" .rs)
+# 无法用 #[path] 镜像、且测试本身依赖 Tauri 运行时 / 完整 AppState 的文件。
+# 当前没有此类文件：子目录里原先漏跑的纯逻辑测试已抽到可镜像模块。
+# 若以后必须豁免，按「路径  # 原因」追加，避免再次静默漏跑。
+mirror_whitelist=()
+is_whitelisted() {
+    local src=$1
+    local item
+    [ "${#mirror_whitelist[@]}" -eq 0 ] && return 1
+    for item in "${mirror_whitelist[@]}"; do
+        [ "$item" = "$src" ] && return 0
+    done
+    return 1
+}
+while IFS= read -r src; do
     grep -q "mod tests" "$src" || continue
-    if ! grep -rq "src/$mod.rs" crates/app/tests/; then
-        echo "  缺少测试镜像: crates/app/tests/$mod.rs（#[path = \"../src/$mod.rs\"]）" >&2
+    if is_whitelisted "$src"; then
+        echo "  白名单跳过: $src"
+        continue
+    fi
+    rel=${src#crates/app/}
+    if ! grep -rq "$rel" crates/app/tests/; then
+        echo "  缺少测试镜像: $src（tests 中应引用 #[path = \"../$rel\"]）" >&2
         missing=1
     fi
-done
+done < <(find crates/app/src -name '*.rs' | sort)
 if [ "$missing" -ne 0 ]; then
     echo "存在未镜像的单元测试模块：这些用例不会被执行。" >&2
     exit 1
