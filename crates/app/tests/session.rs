@@ -1379,7 +1379,11 @@ async fn failed_replace_then_stop_releases_locks_and_clears_owned_proxy() {
         "failed replace must release active_plan"
     );
     bounded(session::stop(&rig.state)).await.unwrap();
-    rig.assert_stopped().await;
+    // 失败替换已经走过一次 stop_locked；再次 stop 仍须保持停止态，并允许再次尝试清理系统代理。
+    assert!(bounded(rig.state.active_plan.lock()).await.is_none());
+    assert_eq!(rig.state.local_proxy_port.load(Ordering::SeqCst), 0);
+    assert!(rig.state.km.inner.lock().unwrap().runtime.is_none());
+    assert!(rig.state.system_proxy.lock().unwrap().clear_calls >= 1);
     rig.assert_proxy_cleared();
     assert!(rig.state.lifecycle.try_lock().is_ok());
     rig.finish().await;
