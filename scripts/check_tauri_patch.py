@@ -8,6 +8,15 @@ import json
 import pathlib
 import sys
 
+
+def configure_stdio() -> None:
+    """Force UTF-8 so Windows cp1252 consoles can print this gate's Chinese messages."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8")
+
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "docs" / "tauri-patch-manifest.json"
 DOC = ROOT / "docs" / "tauri-patch.md"
@@ -27,6 +36,7 @@ def actual_files() -> dict[str, str]:
 
 
 def main() -> int:
+    configure_stdio()
     print("==> 核对 vendored Tauri 补丁清单与 patch/ 目录")
     if not MANIFEST.is_file() or not DOC.is_file():
         print("  缺少 docs/tauri-patch.md 或 docs/tauri-patch-manifest.json", file=sys.stderr)
