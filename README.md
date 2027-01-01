@@ -120,5 +120,5 @@ icacls "<程序所在目录>" /setintegritylevel M
 | --- | --- |
 | [docs/design.md](docs/design.md) | 功能与架构说明（功能事实以本文为准） |
 | [docs/scheduler.md](docs/scheduler.md) | 调度架构：内核观测、应用决策 |
-| [docs/testing.md](docs/testing.md) | Windows 发布前真机验收清单 |
+| [docs/testing.md](docs/testing.md) | 功能地图、本地门禁与 Windows 真机验收清单 |
 | [docs/packaging.md](docs/packaging.md) | 一键打包脚本的参数与异常处理 |

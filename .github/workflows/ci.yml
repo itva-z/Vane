@@ -97,12 +97,33 @@ jobs:
       - name: 准备 geo 数据（智能模式集成测试依赖 kernels/geosite.dat 与 geoip.dat）
         # kernels/ 被 gitignore，干净检出没有这些文件。只取 geo（约 20MB），
         # 不下载内核本体；测试在缺失时也会退化为确定性断言，这一步保证真实路径被覆盖。
+        # meta-rules-dat 目前只发布滚动 tag `latest`（没有日期 tag）。URL 固定到该 tag，
+        # 内容由下方 SHA-256 钉死：上游滚动更新后必须重新核验并改这里的哈希，禁止改回未校验的 latest 下载。
+        # 核验记录（2027-01-01）：本地实测哈希与 GitHub API digest、上游 .sha256sum 一致。
+        # geoip.dat  3886f20a9b8bc0f3e0eddac56b400f6d2a8ea1b31a2537d59e9872ae7826070d
+        # geosite.dat 5a8c5a5733c9589b94a93373842d430c219e0f7e050cd753c4db7629548bae68
         shell: pwsh
+        env:
+          META_RULES_DAT_TAG: latest
+          GEOIP_DAT_SHA256: 3886f20a9b8bc0f3e0eddac56b400f6d2a8ea1b31a2537d59e9872ae7826070d
+          GEOSITE_DAT_SHA256: 5a8c5a5733c9589b94a93373842d430c219e0f7e050cd753c4db7629548bae68
         run: |
           New-Item -ItemType Directory -Force -Path kernels | Out-Null
+          $expected = @{
+            'geoip.dat' = $env:GEOIP_DAT_SHA256
+            'geosite.dat' = $env:GEOSITE_DAT_SHA256
+          }
           foreach ($name in @('geoip.dat', 'geosite.dat')) {
-            curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 600 -sS -o "kernels/$name" "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/$name"
-            if ($LASTEXITCODE -ne 0) { throw "下载 $name 失败" }
+            $url = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/$($env:META_RULES_DAT_TAG)/$name"
+            curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 600 -sS -o "kernels/$name" $url
+            if ($LASTEXITCODE -ne 0) { throw "下载 $name 失败：$url" }
+            if (-not (Test-Path -LiteralPath "kernels/$name")) { throw "下载后缺少 kernels/$name" }
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath "kernels/$name").Hash.ToLowerInvariant()
+            $want = $expected[$name].ToLowerInvariant()
+            if ($actual -ne $want) {
+              throw "$name SHA-256 不匹配：期望 $want，实际 $actual（tag=$($env:META_RULES_DAT_TAG)）"
+            }
+            Write-Host "$name SHA-256 校验通过 ($actual)"
           }
 
       - name: 测试
