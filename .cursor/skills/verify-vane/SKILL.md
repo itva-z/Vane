@@ -36,7 +36,7 @@ cargo test -p vane-app --test tun_host
 Windows 实机 E2E（需已构建前端）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
 ```
 
 前端预览冒烟（任意 OS）：

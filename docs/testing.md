@@ -64,7 +64,7 @@ npm --prefix crates/app/ui ci
 Windows 实机 E2E：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
 ```
 
 产物默认写到 `artifacts/e2e-windows/`（日志、`summary.txt`、`screenshots/*.png`、`acl-tun-report.log`）。

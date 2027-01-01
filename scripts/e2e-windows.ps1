@@ -1,8 +1,8 @@
-# 全自动 Windows 实机 E2E：真实 vane-sfx、前端 Playwright、ACL/TUN 门禁。
+﻿# 全自动 Windows 实机 E2E：真实 vane-sfx、前端 Playwright、ACL/TUN 门禁。
 # 每次运行把日志、截图与汇总报告写入 Artifact 目录。
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1 -ArtifactDir artifacts/e2e-windows
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1 -ArtifactDir artifacts/e2e-windows
 param(
     [string]$ArtifactDir = "artifacts/e2e-windows"
 )
