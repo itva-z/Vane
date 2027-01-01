@@ -24,7 +24,7 @@ bash scripts/check.sh
 
 该脚本等价于 CI 的测试阶段，依次执行：
 
-1. 校验 `crates/app/src/*.rs` 中带 `mod tests` 的模块都有 `crates/app/tests/<module>.rs` 镜像
+1. 校验 `crates/app/src/` 及其子目录中带 `mod tests` 的模块都有 `crates/app/tests/` 下的 `#[path]` 镜像
 2. 前端 `typecheck` 与 `lint`（缺少 `crates/app/ui/node_modules` 时直接失败，不再静默跳过）
 3. 静态防回退与自测：生产代码不得绕过 `write_protected_config` / `write_owner_only` 直接写 `*-current.json`；未认证网络流不得使用无界 `read_line()`；注入违规样本必须失败。同时核对清单与 `patch/` 目录一致
 4. 错误码与 `error.rs` 的 `CODE_TABLE` 一致性
@@ -41,7 +41,7 @@ npm --prefix crates/app/ui ci
 
 智能模式集成测试若要覆盖真实 geo 路径，需在 `kernels/` 放入 `geoip.dat` 与 `geosite.dat`。CI 从 `MetaCubeX/meta-rules-dat` 的固定 release tag `latest` 下载，并用仓库内固定的 SHA-256 校验；哈希不一致则失败。上游该 tag 会滚动更新，维护者需重新核验后再改固定哈希。
 
-`crates/app/Cargo.toml` 设置了 `[lib] test = false`（Windows 上 app 单元测试二进制加载 WebView2 会失败）。纯逻辑模块通过 `tests/<module>.rs` 的 `#[path]` 镜像运行。
+`crates/app/Cargo.toml` 设置了 `[lib] test = false`（Windows 上 app 单元测试二进制加载 WebView2 会失败）。纯逻辑模块通过 `tests/<module>.rs` 的 `#[path]` 镜像运行，覆盖范围包括 `src/` 子目录。
 
 ## 自动化检查清单
 

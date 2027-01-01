@@ -29,7 +29,7 @@ cargo build --release -p vane-app --features custom-protocol
 
 提交前执行 `bash scripts/check.sh`：前端 typecheck/lint、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace`、app 库编译检查。工具链版本由 `rust-toolchain.toml` 固定，CI 读取同一文件。
 
-`crates/app/Cargo.toml` 的 `[lib] test = false` 使 app 单元测试不参与 `cargo test`（Windows 上该测试二进制加载 WebView2 会失败）。纯逻辑模块用 `tests/<module>.rs` 镜像参与运行：
+`crates/app/Cargo.toml` 的 `[lib] test = false` 使 app 单元测试不参与 `cargo test`（Windows 上该测试二进制加载 WebView2 会失败）。纯逻辑模块用 `tests/<module>.rs` 镜像参与运行，`scripts/check.sh` 会扫描 `crates/app/src/` 及其子目录：
 
 ```rust
 // crates/app/tests/runtime_files.rs
@@ -49,7 +49,7 @@ mod runtime_files;
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1
-# 指定版本： -Version v1.19.33
+# 指定版本： -Version v1.19.36
 ```
 
 手动方式：从 [MetaCubeX/mihomo Releases](https://github.com/MetaCubeX/mihomo/releases) 下载 `mihomo-windows-amd64-*.zip`（跳过 `compatible` 变体），取出 `mihomo.exe`；再从 [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat/releases) 取 `geoip.dat`、`geosite.dat` 放入同一目录。缺 geo 数据时退化为仅私有网段直连。

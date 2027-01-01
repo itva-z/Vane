@@ -3,6 +3,9 @@
 //! 解释器与配置生成共用同一套规则顺序（config-ir 的 rule_plan），
 //! 自建规则从 [`super::rules::load_custom_rules`] 读取，保证「解释」与「执行」同源。
 
+use crate::probe_metrics::{
+    classify_network, classify_status, IpApiBody, SpeedSource, SPEED_TEST_SOURCES,
+};
 use crate::state::AppState;
 use serde::Serialize;
 use std::time::{Duration, Instant};
@@ -111,30 +114,6 @@ const EXIT_IP_URL: &str = "https://api.ipify.org";
 /// 无法识别的“代码”。
 const EXIT_TYPE_FIELDS: &str =
     "status,message,query,countryCode,regionName,city,isp,org,as,hosting,mobile,proxy";
-/// 测速源：按顺序尝试，任一成功即止。
-///
-/// 不能只依赖一家：Cloudflare 对同一出口 IP 会回 429（共享节点尤其容易撞上），
-/// 而用户点一次「一键测速」不应该看到 429 就失败。OVH 的公共样本文件
-/// 是稳定的备用源（实测固定返回 10 MiB）。
-struct SpeedSource {
-    label: &'static str,
-    url: &'static str,
-    /// 该源的样本体积（字节）：进度条的分母。
-    bytes: u64,
-}
-
-const SPEED_TEST_SOURCES: &[SpeedSource] = &[
-    SpeedSource {
-        label: "Cloudflare",
-        url: "https://speed.cloudflare.com/__down?bytes=10000000",
-        bytes: 10_000_000,
-    },
-    SpeedSource {
-        label: "OVH",
-        url: "https://proof.ovh.net/files/10Mb.dat",
-        bytes: 10_485_760,
-    },
-];
 /// 测速下载的总时间上限：到此为止用已下载的字节数折算，慢线路也能出结果。
 const SPEED_TEST_BUDGET: Duration = Duration::from_secs(8);
 /// 进度事件的最小间隔：再密对界面没有意义，反而多占 IPC。
@@ -223,35 +202,6 @@ pub(crate) async fn exit_ip_inner(state: &AppState) -> Result<ExitIpDto, String>
         .map_err(|error| format!("{}；兜底查询也失败: {error}", errors.join("；")))
 }
 
-/// ip-api 的 JSON 视图。字段名按接口的 camelCase 映射。
-#[derive(serde::Deserialize)]
-struct IpApiBody {
-    #[serde(default)]
-    status: String,
-    #[serde(default)]
-    message: Option<String>,
-    #[serde(default)]
-    query: Option<String>,
-    #[serde(default, rename = "countryCode")]
-    country_code: Option<String>,
-    #[serde(default, rename = "regionName")]
-    region_name: Option<String>,
-    #[serde(default)]
-    city: Option<String>,
-    #[serde(default)]
-    isp: Option<String>,
-    #[serde(default)]
-    org: Option<String>,
-    #[serde(default, rename = "as")]
-    asn: Option<String>,
-    #[serde(default)]
-    hosting: bool,
-    #[serde(default)]
-    mobile: bool,
-    #[serde(default)]
-    proxy: bool,
-}
-
 /// ipinfo 的 JSON 视图：只取本处需要展示的字段。
 #[derive(serde::Deserialize)]
 struct IpInfoBody {
@@ -266,22 +216,6 @@ fn non_empty(value: Option<String>) -> Option<String> {
     value
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
-}
-
-/// 把 ip-api 的三个布尔标签归成一个类型。
-///
-/// 优先级：机房 > 移动 > 已知代理 > 住宅。一个机房里的手机号流量仍然算机房，
-/// 用户关心的是「这是不是机房 IP」这个主要问题。
-fn classify_network(hosting: bool, mobile: bool, proxy: bool) -> &'static str {
-    if hosting {
-        "datacenter"
-    } else if mobile {
-        "mobile"
-    } else if proxy {
-        "proxy"
-    } else {
-        "residential"
-    }
 }
 
 /// 主渠道：ip-api 同时给归属地与 IP 类型（免费版只支持 http）。
@@ -406,7 +340,7 @@ impl AttemptError {
 /// 只统计下载方向（用户感知的「带宽」通常是下行）；达到时间上限即停，
 /// 用已下载字节数折算，慢线路也能得到大致数字而不是直接超时。
 ///
-/// 按 [`SPEED_TEST_SOURCES`] 逐个尝试：单源被限流（典型是 429）时，
+/// 按 [`crate::probe_metrics::SPEED_TEST_SOURCES`] 逐个尝试：单源被限流（典型是 429）时，
 /// 先按 `Retry-After` 短等一次重试，仍不行就换下一家，而不是把错误丢给用户。
 pub(crate) async fn speed_test_inner(
     app: &tauri::AppHandle,
@@ -448,17 +382,6 @@ pub(crate) async fn speed_test_inner(
         "所有测速源都不可用（{}），请稍后重试或换一条线路",
         failures.join("；")
     ))
-}
-
-/// 非 2xx 响应分类：给用户看的说法 + 是否值得在原地重试。
-fn classify_status(status: reqwest::StatusCode) -> (String, bool) {
-    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return ("被限流（429）".to_string(), true);
-    }
-    (
-        format!("返回 {}", status.as_u16()),
-        status.is_server_error(),
-    )
 }
 
 /// 从一个源下载样本并折算速率。
@@ -553,84 +476,4 @@ async fn download_sample(
         duration_ms: elapsed.as_millis().min(u32::MAX as u128) as u32,
         source: source.label.to_string(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{classify_status, SPEED_TEST_SOURCES};
-    use reqwest::StatusCode;
-
-    /// 429 必须被判成可重试：这正是用户看到的「测速服务器返回 429」。
-    #[test]
-    fn throttling_is_retryable() {
-        let (message, retryable) = classify_status(StatusCode::TOO_MANY_REQUESTS);
-        assert!(retryable);
-        assert!(message.contains("429"), "{message}");
-    }
-
-    #[test]
-    fn server_errors_are_retryable_but_client_errors_are_not() {
-        assert!(classify_status(StatusCode::BAD_GATEWAY).1);
-        assert!(classify_status(StatusCode::SERVICE_UNAVAILABLE).1);
-        assert!(!classify_status(StatusCode::FORBIDDEN).1);
-        assert!(!classify_status(StatusCode::NOT_FOUND).1);
-    }
-
-    /// 每个源都必须声明正数体积：它为 0 会让进度条除零。
-    #[test]
-    fn every_source_declares_size() {
-        assert!(SPEED_TEST_SOURCES.len() >= 2, "单源被限流就没有兜底了");
-        for source in SPEED_TEST_SOURCES {
-            assert!(source.bytes > 0, "{} 没声明样本体积", source.label);
-            assert!(
-                source.url.starts_with("https://"),
-                "{} 的样本必须走 HTTPS，否则 IP 与流量会明文暴露",
-                source.label
-            );
-        }
-    }
-
-    /// 机房优先：一个机房里的手机号流量仍然是机房 IP。
-    #[test]
-    fn network_classification_prefers_datacenter() {
-        use super::classify_network;
-        assert_eq!(classify_network(true, false, false), "datacenter");
-        assert_eq!(classify_network(true, true, true), "datacenter");
-        assert_eq!(classify_network(false, true, false), "mobile");
-        assert_eq!(classify_network(false, false, true), "proxy");
-        assert_eq!(classify_network(false, false, false), "residential");
-    }
-
-    /// ip-api 的关镀字段必须能解析，否则「机房IP」永远拿不到。
-    #[test]
-    fn parses_ip_api_payload() {
-        use super::IpApiBody;
-        let body: IpApiBody = serde_json::from_str(
-            r#"{"status":"success","query":"45.32.100.1","country":"Singapore",
-                "countryCode":"SG","regionName":"South West","city":"Singapore",
-                "isp":"The Constant Company","org":"Vultr Holdings, LLC",
-                "as":"AS20473 The Constant Company, LLC",
-                "hosting":true,"mobile":false,"proxy":false}"#,
-        )
-        .expect("真实响应必须能解析");
-        assert_eq!(body.status, "success");
-        assert_eq!(body.country_code.as_deref(), Some("SG"));
-        assert_eq!(
-            body.asn.as_deref(),
-            Some("AS20473 The Constant Company, LLC")
-        );
-        assert!(body.hosting);
-    }
-
-    /// 失败响应也是 200 + status=fail：必须能读出原因，而不是当成成功。
-    #[test]
-    fn parses_ip_api_failure_payload() {
-        use super::IpApiBody;
-        let body: IpApiBody = serde_json::from_str(
-            r#"{"status":"fail","message":"private range","query":"10.0.0.1"}"#,
-        )
-        .expect("失败响应也必须能解析");
-        assert_eq!(body.status, "fail");
-        assert_eq!(body.message.as_deref(), Some("private range"));
-    }
 }
