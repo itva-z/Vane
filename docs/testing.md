@@ -26,7 +26,7 @@ bash scripts/check.sh
 
 1. 校验 `crates/app/src/*.rs` 中带 `mod tests` 的模块都有 `crates/app/tests/<module>.rs` 镜像
 2. 前端 `typecheck` 与 `lint`（缺少 `crates/app/ui/node_modules` 时直接失败，不再静默跳过）
-3. 静态防回退与自测：生产代码不得绕过 `write_protected_config` / `write_owner_only` 直接写 `*-current.json`；未认证网络流不得使用无界 `read_line()`；注入违规样本必须失败。同时核对 `docs/tauri-patch.md` 与 `patch/` 目录一致
+3. 静态防回退与自测：生产代码不得绕过 `write_protected_config` / `write_owner_only` 直接写 `*-current.json`；未认证网络流不得使用无界 `read_line()`；注入违规样本必须失败。同时核对清单与 `patch/` 目录一致
 4. 错误码与 `error.rs` 的 `CODE_TABLE` 一致性
 5. `cargo fmt --all -- --check`
 6. `cargo clippy --workspace --all-targets -- -D warnings`

@@ -13,11 +13,15 @@ import sys
 import tempfile
 
 MANAGER_REL = "crates/core-manager/src/manager.rs"
+CORE_MANAGER_SRC_PREFIX = "crates/core-manager/src/"
+FILE_ACL_REL = "crates/core-manager/src/file_acl.rs"
+UPDATER_REL = "crates/core-manager/src/updater.rs"
+APP_UPDATE_REL = "crates/core-manager/src/app_update.rs"
+
 WRITE_RE = re.compile(
-    r"(?:std::fs::write|tokio::fs::write|fs::write|File::create|fs::copy)\s*\("
-)
-MANAGER_WRITE_RE = re.compile(
-    r"(?:(?:std|tokio)::)?fs::write\s*\(|File::create\s*\(|File::options\s*\(|OpenOptions"
+    r"(?:(?:std|tokio)::)?fs::(?:write|copy|rename)\s*\("
+    r"|File::(?:create|create_new|options)\s*\("
+    r"|\bOpenOptions\b"
 )
 COPY_RE = re.compile(r"(?:(?:std|tokio)::)?fs::copy\s*\(")
 READ_LINE_RE = re.compile(r"\.read_line\s*\(")
@@ -26,11 +30,51 @@ FN_WRITE_PROTECTED_RE = re.compile(
     r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+write_protected_config\s*\("
 )
 FN_SYNC_GEO_RE = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?fn\s+sync_geo_assets\s*\(")
-USE_WRITE_ALIAS_RE = re.compile(
-    r"use\s+(?:std|tokio)::fs::(?:write\s+as\s+([A-Za-z_][A-Za-z0-9_]*)|\{([^}]*)\})"
+FN_WRITE_OWNER_ONLY_RE = re.compile(
+    r"(?:pub(?:\([^)]*\))?\s+)?fn\s+write_owner_only\s*\("
+)
+FN_CREATE_EMPTY_RE = re.compile(r"fn\s+create_empty_exclusive\s*\(")
+FN_INSTALL_VERIFIED_RE = re.compile(r"fn\s+install_verified_archive\s*\(")
+FN_DOWNLOAD_RESUME_RE = re.compile(
+    r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+download_with_resume\s*\("
+)
+FN_EXTRACT_KERNEL_RE = re.compile(
+    r"(?:pub(?:\([^)]*\))?\s+)?fn\s+extract_kernel_exe\s*\("
+)
+FN_EXTRACT_PACKAGE_RE = re.compile(
+    r"(?:pub(?:\([^)]*\))?\s+)?fn\s+extract_package\s*\("
+)
+USE_FS_ITEM_RE = re.compile(
+    r"use\s+(?:std|tokio)::fs::(?:\{([^}]*)\}|([^;]+));",
+    re.DOTALL,
 )
 GROUP_WRITE_ALIAS_RE = re.compile(r"\bwrite\s+as\s+([A-Za-z_][A-Za-z0-9_]*)")
+GROUP_FILE_ALIAS_RE = re.compile(r"\bFile\s+as\s+([A-Za-z_][A-Za-z0-9_]*)")
+GROUP_OPEN_ALIAS_RE = re.compile(r"\bOpenOptions\s+as\s+([A-Za-z_][A-Za-z0-9_]*)")
+WRITE_AS_RE = re.compile(r"^write\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$")
+FILE_AS_RE = re.compile(r"^File\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$")
+OPEN_AS_RE = re.compile(r"^OpenOptions\s+as\s+([A-Za-z_][A-Za-z0-9_]*)$")
+IMPORTED_WRITE_FNS = {"write", "copy", "rename"}
+TYPE_FILE_ALIAS_RE = re.compile(
+    r"\btype\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:(?:std|tokio)::)?(?:fs::)?File\s*;"
+)
+LET_BIND_RE = re.compile(
+    r"\blet\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=;]+)?=\s*([^;]+);"
+)
+INCLUDE_RE = re.compile(r"\binclude\s*!")
 RUNTIME_CONFIG_RE = re.compile(r"current\.json|runtime-config\.ya?ml")
+IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+CORE_MANAGER_ALLOW_FNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    MANAGER_REL: (FN_WRITE_PROTECTED_RE,),
+    FILE_ACL_REL: (FN_WRITE_OWNER_ONLY_RE, FN_CREATE_EMPTY_RE),
+    UPDATER_REL: (
+        FN_INSTALL_VERIFIED_RE,
+        FN_DOWNLOAD_RESUME_RE,
+        FN_EXTRACT_KERNEL_RE,
+    ),
+    APP_UPDATE_REL: (FN_EXTRACT_PACKAGE_RE,),
+}
 
 
 def strip_cfg_test(text: str) -> str:
@@ -219,14 +263,286 @@ def in_spans(index: int, spans: list[tuple[int, int]]) -> bool:
     return any(start <= index < end for start, end in spans)
 
 
-def write_aliases(code: str) -> set[str]:
+def _split_use_items(grouped: str) -> list[str]:
+    return [part.strip() for part in grouped.split(",") if part.strip()]
+
+
+def fs_import_aliases(code: str) -> tuple[set[str], set[str], set[str]]:
+    write_aliases: set[str] = set()
+    file_aliases: set[str] = set()
+    open_aliases: set[str] = set()
+    for match in USE_FS_ITEM_RE.finditer(code):
+        grouped, single = match.group(1), match.group(2)
+        items = _split_use_items(grouped) if grouped is not None else [single.strip()]
+        for item in items:
+            write_as = WRITE_AS_RE.match(item)
+            if write_as:
+                write_aliases.add(write_as.group(1))
+                continue
+            file_as = FILE_AS_RE.match(item)
+            if file_as:
+                file_aliases.add(file_as.group(1))
+                continue
+            open_as = OPEN_AS_RE.match(item)
+            if open_as:
+                open_aliases.add(open_as.group(1))
+                continue
+            if item in IMPORTED_WRITE_FNS:
+                write_aliases.add(item)
+                continue
+            if item == "File":
+                file_aliases.add("File")
+                continue
+            if grouped is not None:
+                write_aliases.update(GROUP_WRITE_ALIAS_RE.findall(item))
+                file_aliases.update(GROUP_FILE_ALIAS_RE.findall(item))
+                open_aliases.update(GROUP_OPEN_ALIAS_RE.findall(item))
+    for match in TYPE_FILE_ALIAS_RE.finditer(code):
+        file_aliases.add(match.group(1))
+    return write_aliases, file_aliases, open_aliases
+
+
+def _is_write_path(expr: str, file_aliases: set[str], write_aliases: set[str]) -> bool:
+    value = expr.strip()
+    if value in write_aliases:
+        return True
+    if value in {
+        "std::fs::write",
+        "tokio::fs::write",
+        "fs::write",
+        "std::fs::copy",
+        "tokio::fs::copy",
+        "fs::copy",
+        "std::fs::rename",
+        "tokio::fs::rename",
+        "fs::rename",
+        "std::fs::File::create",
+        "tokio::fs::File::create",
+        "fs::File::create",
+        "File::create",
+        "std::fs::File::create_new",
+        "tokio::fs::File::create_new",
+        "fs::File::create_new",
+        "File::create_new",
+        "std::fs::File::options",
+        "tokio::fs::File::options",
+        "fs::File::options",
+        "File::options",
+    }:
+        return True
+    for alias in file_aliases:
+        if value in {f"{alias}::create", f"{alias}::create_new", f"{alias}::options"}:
+            return True
+    return False
+
+
+def fn_ptr_aliases(
+    code: str, file_aliases: set[str], write_aliases: set[str]
+) -> set[str]:
     aliases: set[str] = set()
-    for match in USE_WRITE_ALIAS_RE.finditer(code):
-        if match.group(1):
-            aliases.add(match.group(1))
-        grouped = match.group(2) or ""
-        aliases.update(GROUP_WRITE_ALIAS_RE.findall(grouped))
+    for match in LET_BIND_RE.finditer(code):
+        name, rhs = match.group(1), match.group(2)
+        if _is_write_path(rhs, file_aliases, write_aliases):
+            aliases.add(name)
     return aliases
+
+
+class WriteContext:
+    def __init__(self, stripped: str) -> None:
+        write_aliases, file_aliases, open_aliases = fs_import_aliases(stripped)
+        self.write_aliases = write_aliases
+        self.file_aliases = file_aliases
+        self.open_aliases = open_aliases
+        self.fn_ptrs = fn_ptr_aliases(stripped, file_aliases, write_aliases)
+        self.call_aliases = write_aliases | self.fn_ptrs
+
+
+def iter_write_matches(code: str, ctx: WriteContext) -> list[tuple[int, str]]:
+    hits: list[tuple[int, str]] = []
+    for match in WRITE_RE.finditer(code):
+        hits.append((match.start(), match.group(0)))
+    for alias in sorted(ctx.file_aliases):
+        alias_re = re.compile(
+            rf"\b{re.escape(alias)}::(?:create|create_new|options)\s*\("
+        )
+        for match in alias_re.finditer(code):
+            hits.append((match.start(), match.group(0)))
+    for alias in sorted(ctx.open_aliases):
+        alias_re = re.compile(rf"\b{re.escape(alias)}\b")
+        for match in alias_re.finditer(code):
+            hits.append((match.start(), match.group(0)))
+    for alias in sorted(ctx.call_aliases):
+        if not IDENT_RE.match(alias):
+            continue
+        alias_re = re.compile(rf"(?<![:\w.]){re.escape(alias)}\s*\(")
+        for match in alias_re.finditer(code):
+            hits.append((match.start(), match.group(0)))
+    hits.sort(key=lambda item: item[0])
+    return hits
+
+
+def window_has_write(code: str, ctx: WriteContext) -> bool:
+    return bool(iter_write_matches(code, ctx))
+
+
+def include_paths(commentless: str, stripped: str) -> list[str]:
+    # 只在去掉字符串后的代码里确认存在 include!，避免字符串字面量误报。
+    if not INCLUDE_RE.search(stripped):
+        return []
+    return re.findall(r'\binclude\s*!\s*\(\s*"([^"]+)"\s*\)', commentless)
+
+
+def is_skipped_rel(rel: str) -> bool:
+    return "/tests/" in rel or rel.endswith("/tests.rs")
+
+
+def is_core_manager_prod(rel: str) -> bool:
+    return rel.startswith(CORE_MANAGER_SRC_PREFIX) and not is_skipped_rel(rel)
+
+
+def allowed_write_spans(rel: str, stripped: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for pattern in CORE_MANAGER_ALLOW_FNS.get(rel, ()):
+        spans.extend(function_spans(stripped, pattern))
+    return spans
+
+
+def prepare_source(raw: str) -> tuple[str, str, str, list[str], list[str], list[str]]:
+    prod = strip_cfg_test(raw)
+    commentless = normalize_colons(strip_comments_keep_strings(prod))
+    stripped = normalize_colons(strip_comments_and_strings(prod))
+    return (
+        prod,
+        commentless,
+        stripped,
+        prod.splitlines(),
+        commentless.splitlines(),
+        stripped.splitlines(),
+    )
+
+
+def scan_write_rules(
+    *,
+    rel: str,
+    commentless: str,
+    stripped: str,
+    commentless_lines: list[str],
+    stripped_lines: list[str],
+    rule_rel: str,
+    violations: list[str],
+) -> None:
+    ctx = WriteContext(stripped)
+    core_manager = is_core_manager_prod(rule_rel)
+    allow_spans = allowed_write_spans(rule_rel, stripped) if core_manager else []
+    geo_spans = (
+        function_spans(stripped, FN_SYNC_GEO_RE) if rule_rel == MANAGER_REL else []
+    )
+
+    if rule_rel == MANAGER_REL:
+        defs = list(FN_WRITE_PROTECTED_RE.finditer(stripped))
+        spans = function_spans(stripped, FN_WRITE_PROTECTED_RE)
+        if len(defs) != 1 or len(spans) != 1:
+            violations.append(
+                f"{rel}: 生产代码必须恰好有一个 write_protected_config 定义，实际 {len(defs)} 个"
+            )
+
+    if core_manager:
+        for index, snippet in iter_write_matches(stripped, ctx):
+            if in_spans(index, allow_spans):
+                continue
+            line_no = stripped.count("\n", 0, index) + 1
+            if COPY_RE.search(snippet):
+                window = "\n".join(
+                    commentless_lines[max(0, line_no - 4) : line_no + 3]
+                )
+                writes_runtime_config = bool(RUNTIME_CONFIG_RE.search(window))
+                if (
+                    rule_rel == MANAGER_REL
+                    and in_spans(index, geo_spans)
+                    and not writes_runtime_config
+                ):
+                    continue
+                violations.append(
+                    f"{rel}:{line_no}: 生产代码禁止 {snippet} 复制到运行期配置，必须走 write_protected_config"
+                )
+                continue
+            violations.append(
+                f"{rel}:{line_no}: 生产代码禁止 {snippet} 写盘，必须走 write_protected_config"
+            )
+
+    if "current.json" in commentless:
+        for idx, line in enumerate(commentless_lines, 1):
+            if "current.json" not in line:
+                continue
+            window = "\n".join(commentless_lines[max(0, idx - 4) : idx + 3])
+            write_window = "\n".join(stripped_lines[max(0, idx - 4) : idx + 3])
+            if (
+                window_has_write(write_window, ctx)
+                and "write_protected_config" not in window
+                and "write_owner_only" not in window
+            ):
+                violations.append(
+                    f"{rel}:{idx}: 生产代码直接写 *-current.json，必须走 write_protected_config/write_owner_only"
+                )
+
+
+def scan_read_line(rel: str, prod_lines: list[str], violations: list[str]) -> None:
+    for idx, line in enumerate(prod_lines, 1):
+        commentless = line.split("//", 1)[0]
+        if not READ_LINE_RE.search(commentless):
+            continue
+        window = "\n".join(prod_lines[max(0, idx - 6) : idx])
+        if not TAKE_RE.search(window) and not TAKE_RE.search(commentless):
+            violations.append(
+                f"{rel}:{idx}: 未认证/网络读取使用无界 read_line()，必须先 take(上限)"
+            )
+
+
+def scan_included_files(
+    *,
+    root: pathlib.Path,
+    parent_path: pathlib.Path,
+    parent_rel: str,
+    commentless: str,
+    stripped: str,
+    seen: set[pathlib.Path],
+    violations: list[str],
+) -> None:
+    for inc in include_paths(commentless, stripped):
+        included = (parent_path.parent / inc).resolve()
+        if included in seen or not included.is_file():
+            continue
+        seen.add(included)
+        try:
+            raw = included.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        try:
+            rel = included.relative_to(root).as_posix()
+        except ValueError:
+            rel = included.as_posix()
+        prod, inc_commentless, inc_stripped, prod_lines, commentless_lines, stripped_lines = (
+            prepare_source(raw)
+        )
+        scan_write_rules(
+            rel=rel,
+            commentless=inc_commentless,
+            stripped=inc_stripped,
+            commentless_lines=commentless_lines,
+            stripped_lines=stripped_lines,
+            rule_rel=parent_rel,
+            violations=violations,
+        )
+        scan_read_line(rel, prod_lines, violations)
+        scan_included_files(
+            root=root,
+            parent_path=included,
+            parent_rel=parent_rel,
+            commentless=inc_commentless,
+            stripped=inc_stripped,
+            seen=seen,
+            violations=violations,
+        )
 
 
 def scan(root: pathlib.Path) -> list[str]:
@@ -235,88 +551,48 @@ def scan(root: pathlib.Path) -> list[str]:
     if not crates.is_dir():
         return [f"{root}: 缺少 crates/ 目录，无法执行静态门禁"]
 
+    seen_includes: set[pathlib.Path] = set()
     for path in sorted(crates.rglob("*.rs")):
         rel = path.relative_to(root).as_posix()
-        if "/tests/" in rel or rel.endswith("/tests.rs"):
+        if is_skipped_rel(rel):
             continue
         raw = path.read_text(encoding="utf-8", errors="replace")
-        prod = strip_cfg_test(raw)
-        prod_lines = prod.splitlines()
-        commentless = normalize_colons(strip_comments_keep_strings(prod))
-        stripped = normalize_colons(strip_comments_and_strings(prod))
-        stripped_lines = stripped.splitlines()
-        commentless_lines = commentless.splitlines()
+        prod, commentless, stripped, prod_lines, commentless_lines, stripped_lines = (
+            prepare_source(raw)
+        )
+        scan_write_rules(
+            rel=rel,
+            commentless=commentless,
+            stripped=stripped,
+            commentless_lines=commentless_lines,
+            stripped_lines=stripped_lines,
+            rule_rel=rel,
+            violations=violations,
+        )
+        scan_read_line(rel, prod_lines, violations)
+        scan_included_files(
+            root=root,
+            parent_path=path,
+            parent_rel=rel,
+            commentless=commentless,
+            stripped=stripped,
+            seen=seen_includes,
+            violations=violations,
+        )
 
-        if rel == MANAGER_REL:
-            defs = list(FN_WRITE_PROTECTED_RE.finditer(stripped))
-            spans = function_spans(stripped, FN_WRITE_PROTECTED_RE)
-            geo_spans = function_spans(stripped, FN_SYNC_GEO_RE)
-            if len(defs) != 1 or len(spans) != 1:
-                violations.append(
-                    f"{rel}: 生产代码必须恰好有一个 write_protected_config 定义，实际 {len(defs)} 个"
-                )
-            for match in MANAGER_WRITE_RE.finditer(stripped):
-                if in_spans(match.start(), spans):
-                    continue
-                line_no = stripped.count("\n", 0, match.start()) + 1
-                snippet = match.group(0)
-                violations.append(
-                    f"{rel}:{line_no}: 生产代码禁止 {snippet} 写盘，必须走 write_protected_config"
-                )
-            for alias in sorted(write_aliases(stripped)):
-                alias_re = re.compile(rf"\b{re.escape(alias)}\s*\(")
-                for match in alias_re.finditer(stripped):
-                    if in_spans(match.start(), spans):
-                        continue
-                    line_no = stripped.count("\n", 0, match.start()) + 1
-                    violations.append(
-                        f"{rel}:{line_no}: 生产代码禁止通过别名 {alias}() 写盘，必须走 write_protected_config"
-                    )
-            for match in COPY_RE.finditer(stripped):
-                line_no = stripped.count("\n", 0, match.start()) + 1
-                window = "\n".join(
-                    commentless_lines[max(0, line_no - 4) : line_no + 3]
-                )
-                writes_runtime_config = bool(RUNTIME_CONFIG_RE.search(window))
-                if in_spans(match.start(), spans):
-                    continue
-                if in_spans(match.start(), geo_spans) and not writes_runtime_config:
-                    continue
-                violations.append(
-                    f"{rel}:{line_no}: 生产代码禁止 {match.group(0)} 复制到运行期配置，必须走 write_protected_config"
-                )
-
-        if "current.json" in commentless:
-            for idx, line in enumerate(commentless_lines, 1):
-                if "current.json" not in line:
-                    continue
-                window = "\n".join(commentless_lines[max(0, idx - 4) : idx + 3])
-                write_window = "\n".join(stripped_lines[max(0, idx - 4) : idx + 3])
-                if (
-                    WRITE_RE.search(write_window)
-                    and "write_protected_config" not in window
-                    and "write_owner_only" not in window
-                ):
-                    violations.append(
-                        f"{rel}:{idx}: 生产代码直接写 *-current.json，必须走 write_protected_config/write_owner_only"
-                    )
-
-        for idx, line in enumerate(prod_lines, 1):
-            commentless = line.split("//", 1)[0]
-            if not READ_LINE_RE.search(commentless):
-                continue
-            window = "\n".join(prod_lines[max(0, idx - 6) : idx])
-            if not TAKE_RE.search(window) and not TAKE_RE.search(commentless):
-                violations.append(
-                    f"{rel}:{idx}: 未认证/网络读取使用无界 read_line()，必须先 take(上限)"
-                )
-
-    return violations
+    unique: list[str] = []
+    seen_msgs: set[str] = set()
+    for item in violations:
+        if item in seen_msgs:
+            continue
+        seen_msgs.add(item)
+        unique.append(item)
+    return unique
 
 
 def run_gate(root: pathlib.Path) -> int:
     print(
-        "==> 静态防回退：manager.rs 生产代码禁止绕过 write_protected_config 的写盘调用；禁止绕过受保护写入写 *-current.json；禁止未认证流无界 read_line()"
+        "==> 静态防回退：core-manager 生产代码禁止绕过 write_protected_config / write_owner_only 的写盘调用；禁止绕过受保护写入写 *-current.json；禁止未认证流无界 read_line()"
     )
     violations = scan(root)
     if violations:
@@ -341,12 +617,12 @@ fn sync_geo_assets(src: &Path, dst: &Path) {
 }
 
 fn note() {
-    let _hint = "tokio::fs::write(path); std::fs::File::options(); OpenOptions; fs::copy(a, current.json)";
+    let _hint = "tokio::fs::write(path); std::fs::File::options(); OpenOptions; fs::copy(a, current.json); File::create_new(p); std::fs::rename(a, b); let dump = std::fs::write; include!(\\"leak_impl.rs\\")";
     let _raw = r#"std::fs::write("x", b"y")"#;
 }
 """
 
-VIOLATION_SAMPLES = {
+VIOLATION_SAMPLES: dict[str, str | dict[str, str]] = {
     "alias-tokio-write": """\
 use tokio::fs::write as dump_config;
 use std::path::Path;
@@ -449,13 +725,180 @@ fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
     Ok(())
 }
 """,
+    "fn-ptr-write": """\
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let dump = std::fs::write;
+    let _ = dump(path, b"x");
+}
+""",
+    "fn-ptr-file-create": """\
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let cr = std::fs::File::create;
+    let _ = cr(path);
+}
+""",
+    "file-alias-create": """\
+use std::fs::File as F;
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let _ = F::create(path);
+}
+""",
+    "file-alias-grouped": """\
+use std::fs::{File as F, read};
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let _ = (F::create(path), read);
+}
+""",
+    "file-alias-options": """\
+use std::fs::File as F;
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let _ = F::options().write(true).open(path);
+}
+""",
+    "file-create-new": """\
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let _ = std::fs::File::create_new(path);
+}
+""",
+    "std-rename": """\
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(src: &Path, dst: &Path) {
+    let _ = std::fs::rename(src, dst);
+}
+""",
+    "tokio-rename": """\
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+async fn leak(src: &Path, dst: &Path) {
+    let _ = tokio::fs::rename(src, dst).await;
+}
+""",
+    "include-leak": {
+        MANAGER_REL: """\
+include!("leak_impl.rs");
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+""",
+        "crates/core-manager/src/leak_impl.rs": """\
+fn leak(path: &std::path::Path) {
+    let _ = std::fs::write(path, b"x");
+}
+""",
+    },
+    "same-crate-mod-write": {
+        MANAGER_REL: CLEAN_MANAGER,
+        "crates/core-manager/src/leak_mod.rs": """\
+fn leak(path: &std::path::Path) {
+    let _ = std::fs::write(path, b"x");
+}
+""",
+    },
+    "imported-write": """\
+use std::fs::write;
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let _ = write(path, b"x");
+}
+""",
+    "imported-write-fn-ptr": """\
+use std::fs::write;
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let dump = write;
+    let _ = dump(path, b"x");
+}
+""",
+    "type-alias-file": """\
+type F = std::fs::File;
+use std::path::Path;
+
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let _ = (path, bytes);
+    Ok(())
+}
+
+fn leak(path: &Path) {
+    let _ = F::create(path);
+}
+""",
 }
 
 
-def _write_sample_tree(root: pathlib.Path, manager_src: str) -> None:
-    manager = root / MANAGER_REL
-    manager.parent.mkdir(parents=True, exist_ok=True)
-    manager.write_text(manager_src, encoding="utf-8")
+def _write_sample_tree(root: pathlib.Path, sample: str | dict[str, str]) -> None:
+    files = {MANAGER_REL: sample} if isinstance(sample, str) else sample
+    for rel, source in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
 
 
 def run_self_test(repo_root: pathlib.Path) -> int:
