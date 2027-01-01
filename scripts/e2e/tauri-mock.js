@@ -98,7 +98,7 @@
       },
       issues: [],
       autostart: { enabled: false, command: null },
-      version: "0.9.3",
+      version: "0.9.4",
       build_ts: 1767225600,
       build_rev: "e2e",
     }),
@@ -139,13 +139,13 @@
     traffic_totals: () => ({ down_bytes: 0, up_bytes: 0 }),
     get_system_proxy: () => ({ enable: false, host: "127.0.0.1", port: 7890, bypass: "" }),
     check_app_update: () => ({
-      current: "0.9.3",
-      latest: "0.9.3",
+      current: "0.9.4",
+      latest: "0.9.4",
       available: false,
       page: null,
       error: null,
     }),
-    install_app_update: () => "正在安装 v0.9.3，应用将在替换完成后自动重启",
+    install_app_update: () => "正在安装 v0.9.4，应用将在替换完成后自动重启",
     check_kernel_updates: () => [],
     "plugin:event|listen": (args) => {
       const event = args?.event;
