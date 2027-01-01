@@ -814,4 +814,117 @@ mod tests {
         mgr.stop().await;
         assert!(!config_path.exists(), "停止后应删除回滚写回的明文配置");
     }
+
+    struct FailHost;
+
+    #[async_trait::async_trait]
+    impl crate::host::ProcessHost for FailHost {
+        async fn start(&self, _bin: &Path, _args: &[String]) -> anyhow::Result<u32> {
+            Err(anyhow::anyhow!("fixture host start failure"))
+        }
+        async fn stop(&self) {}
+        async fn running(&self) -> bool {
+            false
+        }
+    }
+
+    fn restore_fixture(
+        dir: &tempfile::TempDir,
+        host: Arc<dyn crate::host::ProcessHost>,
+        port: u16,
+    ) -> (KernelManager, KernelSnapshot, PathBuf) {
+        let bin = dir.path().join("mihomo.exe");
+        std::fs::write(&bin, b"stub").unwrap();
+        let config_path = dir.path().join("mihomo-current.json");
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let mgr = KernelManager::new(db, dir.path().to_path_buf(), Some(host.clone()));
+        let snapshot = KernelSnapshot {
+            kernel_id: "mihomo".into(),
+            config_bytes: br#"{"password":"rollback-secret"}"#.to_vec(),
+            config_path: config_path.clone(),
+            bin_path: bin,
+            args: Vec::new(),
+            ports: PortPlan {
+                mixed_in_port: port,
+                ..PortPlan::default()
+            },
+            host: Some(host),
+        };
+        (mgr, snapshot, config_path)
+    }
+
+    /// 恢复失败必须清掉刚写回的明文配置，且不得把失败实例登记进 running。
+    #[tokio::test]
+    async fn restore_failure_cleans_config_and_leaves_kernel_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let host: Arc<dyn crate::host::ProcessHost> = Arc::new(FailHost);
+        let (mgr, snapshot, config_path) = restore_fixture(&dir, host, port);
+
+        let error = tokio::time::timeout(std::time::Duration::from_secs(5), mgr.restore(snapshot))
+            .await
+            .expect("restore failure path must not deadlock")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("快照恢复失败")
+                || error.to_string().contains("fixture host start failure"),
+            "{error:#}"
+        );
+        assert!(!config_path.exists(), "恢复失败后不得留下明文内核配置");
+        assert!(mgr.status().await.is_empty(), "恢复失败后不得留下运行实例");
+        tokio::time::timeout(std::time::Duration::from_secs(5), mgr.stop())
+            .await
+            .expect("stop after failed restore must not deadlock");
+    }
+
+    /// snapshot 与 stop 并发时不得互相卡住；结束后配置与运行表都回到停止态。
+    #[tokio::test]
+    async fn concurrent_snapshot_and_stop_do_not_deadlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let host = Arc::new(RestoreHost {
+            port,
+            started: std::sync::atomic::AtomicBool::new(false),
+        });
+        let host_trait: Arc<dyn crate::host::ProcessHost> = host.clone();
+        let (mgr, snapshot, config_path) = restore_fixture(&dir, host_trait, port);
+        mgr.restore(snapshot).await.expect("先恢复出运行实例");
+        let mgr = Arc::new(mgr);
+
+        let snapshot_task = {
+            let mgr = mgr.clone();
+            tokio::spawn(async move { mgr.snapshot("mihomo").await })
+        };
+        let stop_task = {
+            let mgr = mgr.clone();
+            tokio::spawn(async move { mgr.stop().await })
+        };
+        let joined = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let snapshot = snapshot_task.await.expect("snapshot task");
+            stop_task.await.expect("stop task");
+            snapshot
+        })
+        .await
+        .expect("concurrent snapshot/stop must not deadlock");
+        match joined {
+            Ok(Some(_)) | Ok(None) => {}
+            Err(error) => {
+                // 停止可能抢先删掉配置，快照读失败是允许的；死锁才失败。
+                let message = error.to_string();
+                assert!(
+                    message.contains("回滚配置失败") || message.contains("No such file"),
+                    "{error:#}"
+                );
+            }
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), mgr.stop())
+            .await
+            .expect("final stop must not deadlock");
+        assert!(mgr.status().await.is_empty());
+        assert!(!config_path.exists(), "并发停止后应删除内核配置");
+    }
 }

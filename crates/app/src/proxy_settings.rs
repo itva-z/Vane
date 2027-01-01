@@ -365,4 +365,43 @@ mod compatibility_tests {
     fn reads_current_windows_settings_without_modifying_them() {
         read_system_proxy().unwrap();
     }
+
+    /// 真实 WinINET：接管后恢复必须回到接管前快照，失败路径也不得留下本应用代理。
+    #[test]
+    #[cfg(windows)]
+    fn windows_enable_then_restore_returns_to_previous_system_proxy() {
+        struct RestoreGuard {
+            db: Database,
+            original: sysproxy::Sysproxy,
+        }
+        impl Drop for RestoreGuard {
+            fn drop(&mut self) {
+                let _ = restore(&self.db);
+                let _ = self.original.set_system_proxy();
+            }
+        }
+
+        let original = read_system_proxy().expect("读取当前系统代理");
+        let db = Database::open(":memory:").unwrap();
+        let _guard = RestoreGuard {
+            db,
+            original: original.clone(),
+        };
+        let port = 17991;
+        enable(&_guard.db, "localhost", port).expect("接管系统代理");
+        let owned = read_system_proxy().expect("读取接管后的系统代理");
+        assert!(owned.enable, "接管后系统代理应开启");
+        assert_eq!(owned.host, "127.0.0.1");
+        assert_eq!(owned.port, port);
+        restore(&_guard.db).expect("恢复系统代理");
+        let after = read_system_proxy().expect("读取恢复后的系统代理");
+        assert_eq!(after.enable, original.enable);
+        assert_eq!(after.host, original.host);
+        assert_eq!(after.port, original.port);
+        assert_eq!(after.bypass, original.bypass);
+        assert!(
+            !is_owned(&_guard.db).unwrap_or(true),
+            "恢复后不得再标记为本应用接管"
+        );
+    }
 }
