@@ -144,25 +144,64 @@
       page: null,
       error: null,
     }),
+    install_app_update: () => "正在安装 v0.9.3，应用将在替换完成后自动重启",
     check_kernel_updates: () => [],
-    "plugin:event|listen": () => 1,
-    "plugin:event|unlisten": () => null,
-    "plugin:event|emit": () => null,
+    "plugin:event|listen": (args) => {
+      const event = args?.event;
+      const handler = args?.handler;
+      if (!event || handler == null) return 1;
+      if (!listeners.has(event)) listeners.set(event, []);
+      listeners.get(event).push(handler);
+      return handler;
+    },
+    "plugin:event|unlisten": (args) => {
+      const eventListeners = listeners.get(args?.event);
+      if (!eventListeners) return null;
+      listeners.set(
+        args.event,
+        eventListeners.filter((handler) => handler !== args?.eventId),
+      );
+      return null;
+    },
+    "plugin:event|emit": (args) => {
+      emitEvent(args?.event, args?.payload);
+      return null;
+    },
   };
 
   let nextCallback = 1;
   const callbacks = new Map();
+  const listeners = new Map();
+
+  function emitEvent(event, payload) {
+    const eventListeners = listeners.get(event) || [];
+    for (const handler of eventListeners) {
+      const callback = callbacks.get(handler);
+      if (callback) callback({ event, payload });
+    }
+  }
 
   window.isTauri = true;
+  window.__vaneE2eEmit = emitEvent;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: (event, eventId) => {
+      const eventListeners = listeners.get(event);
+      if (!eventListeners) return;
+      listeners.set(
+        event,
+        eventListeners.filter((handler) => handler !== eventId),
+      );
+    },
+  };
   window.__TAURI_INTERNALS__ = {
     __vaneE2eMock: true,
     metadata: {
       currentWindow: { label: "main" },
       currentWebview: { label: "main" },
     },
-    invoke: async (cmd) => {
+    invoke: async (cmd, args) => {
       if (Object.prototype.hasOwnProperty.call(handlers, cmd)) {
-        return handlers[cmd]();
+        return handlers[cmd](args);
       }
       if (typeof cmd === "string" && (cmd.startsWith("list_") || cmd.startsWith("get_diagnostic"))) {
         return [];

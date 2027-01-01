@@ -14,7 +14,8 @@
 #   updater.rs 的 install_verified_archive 仅 rename，
 #   download_with_resume 仅 File::create / OpenOptions，
 #   extract_kernel_exe 仅 File::create；
-#   app_update.rs 的 extract_package 仅 File::create。
+#   app_update.rs 的 extract_package 仅 File::create，
+#   download_package_round 仅 File::create / OpenOptions / rename。
 #   非受保护写盘白名单函数体内禁止出现 current.json / runtime-config.yaml。
 #   sync_geo_assets 复制 geo 数据仍放行。
 # - 其他生产代码不得用上述写盘形式直接写 *-current.json。

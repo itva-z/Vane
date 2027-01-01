@@ -53,6 +53,9 @@ FN_EXTRACT_KERNEL_RE = re.compile(
 FN_EXTRACT_PACKAGE_RE = re.compile(
     r"(?:pub(?:\([^)]*\))?\s+)?fn\s+extract_package\s*\("
 )
+FN_DOWNLOAD_PACKAGE_ROUND_RE = re.compile(
+    r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+download_package_round\s*\("
+)
 USE_FS_ITEM_RE = re.compile(
     r"use\s+(?:std|tokio)::fs::(?:\{([^}]*)\}|([^;]+));",
     re.DOTALL,
@@ -96,6 +99,12 @@ CORE_MANAGER_ALLOW_FNS: dict[str, tuple[tuple[re.Pattern[str], str, frozenset[st
     ),
     APP_UPDATE_REL: (
         (FN_EXTRACT_PACKAGE_RE, "extract_package", frozenset({"create"}), False),
+        (
+            FN_DOWNLOAD_PACKAGE_ROUND_RE,
+            "download_package_round",
+            frozenset({"create", "OpenOptions", "rename"}),
+            False,
+        ),
     ),
 }
 
