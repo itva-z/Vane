@@ -8,6 +8,9 @@ mod real_connections;
 #[path = "../src/service/session.rs"]
 mod session;
 #[allow(dead_code)]
+#[path = "../src/startup_cleanup.rs"]
+mod startup_cleanup;
+#[allow(dead_code)]
 #[path = "../src/switch.rs"]
 mod switch;
 
@@ -114,6 +117,7 @@ mod state {
         pub proposals: Mutex<VecDeque<Proposal>>,
         pub apply_calls: Mutex<Vec<ApplyCall>>,
         pub events: Events,
+        pub startup_cleanup: crate::startup_cleanup::StartupCleanupGate,
     }
 }
 
@@ -312,10 +316,16 @@ struct KernelState {
     snapshot_error: bool,
     start_error: bool,
     restore_error: bool,
+    gave_up: bool,
     snapshot_gate: Option<Arc<Notify>>,
     start_gate: Option<Arc<Notify>>,
     stop_gate: Option<Arc<Notify>>,
     restore_gate: Option<Arc<Notify>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct CrashReport {
+    gave_up: bool,
 }
 
 struct FakeKernelManager {
@@ -342,6 +352,12 @@ impl FakeKernelManager {
         let gate = self.inner.lock().unwrap().stop_gate.take();
         wait_gate(gate).await;
         self.inner.lock().unwrap().runtime = None;
+    }
+
+    async fn crash_report(&self, _kernel_id: &str) -> CrashReport {
+        CrashReport {
+            gave_up: self.inner.lock().unwrap().gave_up,
+        }
     }
 
     async fn start_nodes(
@@ -722,6 +738,7 @@ impl Rig {
             proposals: Mutex::new(VecDeque::new()),
             apply_calls: Mutex::new(Vec::new()),
             events,
+            startup_cleanup: crate::startup_cleanup::StartupCleanupGate::done(),
         };
         Self {
             state,
@@ -1444,5 +1461,75 @@ async fn documented_lock_order_survives_failed_apply_and_concurrent_stop() {
     assert!(rig.state.lifecycle.try_lock().is_ok());
     drop(apply);
     drop(stop);
+    rig.finish().await;
+}
+
+#[tokio::test]
+async fn stop_consumes_pending_startup_cleanup_gate() {
+    let rig = Rig::new(vec![], vec![]).await;
+    rig.state.startup_cleanup.mark_pending();
+    bounded(session::stop(&rig.state)).await.unwrap();
+    assert!(
+        !rig.state.startup_cleanup.is_pending(),
+        "user stop must consume the startup cleanup obligation"
+    );
+    rig.assert_stopped().await;
+    rig.finish().await;
+}
+
+#[tokio::test]
+async fn recover_kernel_gave_up_stops_the_crashed_session_and_restores_proxy() {
+    let rig = Rig::new(vec![], vec![]).await;
+    rig.state.km.inner.lock().unwrap().gave_up = true;
+    bounded(session::recover_kernel_gave_up(&rig.state)).await;
+    rig.assert_stopped().await;
+    rig.assert_proxy_cleared();
+    assert!(rig.state.lifecycle.try_lock().is_ok());
+    rig.finish().await;
+}
+
+#[tokio::test]
+async fn recover_kernel_gave_up_skips_stop_after_reconnect_clears_gave_up() {
+    let rig = Rig::new(vec![], vec![]).await;
+    rig.state.km.inner.lock().unwrap().gave_up = false;
+    bounded(session::recover_kernel_gave_up(&rig.state)).await;
+    rig.assert_running(&rig.previous).await;
+    assert_eq!(rig.state.system_proxy.lock().unwrap().clear_calls, 0);
+    rig.finish().await;
+}
+
+#[tokio::test]
+async fn recover_kernel_gave_up_does_not_stop_a_replaced_session() {
+    let rig = Rig::new(vec![], vec![]).await;
+    rig.state.km.inner.lock().unwrap().gave_up = true;
+    {
+        let held = bounded(rig.state.lifecycle.lock()).await;
+        let recover = session::recover_kernel_gave_up(&rig.state);
+        tokio::pin!(recover);
+        assert_pending(recover.as_mut()).await;
+        {
+            let mut plan = bounded(rig.state.active_plan.lock()).await;
+            plan.as_mut().unwrap().api_secret = "reconnected-session-secret".into();
+        }
+        drop(held);
+        bounded(recover.as_mut()).await;
+        let plan = bounded(rig.state.active_plan.lock()).await;
+        assert_eq!(
+            plan.as_ref().map(|plan| plan.api_secret.as_str()),
+            Some("reconnected-session-secret")
+        );
+        assert_eq!(rig.state.system_proxy.lock().unwrap().clear_calls, 0);
+    }
+    rig.finish().await;
+}
+
+#[tokio::test]
+async fn recover_kernel_gave_up_still_clears_session_when_proxy_restore_fails() {
+    let rig = Rig::new(vec![], vec![]).await;
+    rig.state.km.inner.lock().unwrap().gave_up = true;
+    rig.state.system_proxy.lock().unwrap().fail = true;
+    bounded(session::recover_kernel_gave_up(&rig.state)).await;
+    rig.assert_stopped().await;
+    assert!(rig.state.lifecycle.try_lock().is_ok());
     rig.finish().await;
 }

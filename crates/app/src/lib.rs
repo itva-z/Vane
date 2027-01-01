@@ -30,6 +30,7 @@ mod runtime_files;
 mod selection;
 mod service;
 mod smart;
+mod startup_cleanup;
 mod state;
 mod switch;
 mod ttl_cache;
@@ -147,7 +148,11 @@ pub fn run() {
     }
 
     let app_state = match state::init(diagnostics) {
-        Ok(state) => state,
+        Ok(state) => {
+            // 仅真实启动路径需要清理上次残留；测试构造保持默认已完成。
+            state.startup_cleanup.mark_pending();
+            state
+        }
         Err(error) => {
             tracing::error!("应用状态初始化失败: {error}");
             let mut text = format!(
@@ -268,13 +273,12 @@ pub fn run() {
         })
         .setup(|app| {
             // 清理上次残留的系统代理：放到后台任务，别把窗口创建卡住
-            //（stop_proxy_inner 可能要等内核停止，最长数秒）。
+            //（stop_locked 可能要等内核停止，最长数秒）。与首次连接共用
+            // lifecycle + 一次性门卫，避免清理倒过来停掉刚建立的连接。
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
-                if let Err(e) = service::stop_proxy_inner(&state).await {
-                    tracing::warn!("清理残留系统代理失败: {e}");
-                }
+                service::run_startup_cleanup(&state).await;
             });
             // 主窗口必须在 setup 中手动创建：若改用 tauri.conf.json 的 windows[].dataDirectory，
             // Tauri 会用 from_config 把相对路径解析到 %LOCALAPPDATA%\<label>\ 下，Windows 上
@@ -700,6 +704,9 @@ async fn watch_kernel_crashes(app: tauri::AppHandle) {
                 report.count,
                 report.last_exit_code
             );
+            // 内核已死但 active_plan / WinINET 仍指向本地端口：先恢复系统代理，
+            // 再通知界面。清理失败只记日志，事件仍要发出去。
+            service::recover_kernel_gave_up(&state).await;
             let _ = tauri::Emitter::emit(
                 &app,
                 "kernel-gave-up",
