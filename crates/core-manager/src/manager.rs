@@ -561,21 +561,26 @@ fn sync_geo_assets(
     Ok(copied)
 }
 
-/// 写入运行期明文配置并立刻收紧权限。
+/// 写入运行期明文配置：独占创建空文件、收紧 ACL，再写入内容。
 ///
 /// `write_config` 与 `restore` 都必须走这里：回滚路径如果只 `fs::write`，
 /// 停止阶段删掉的受保护文件会被重建成继承默认 ACL 的明文副本。
 async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<()> {
-    tokio::fs::write(path, bytes).await?;
-    tighten_config_acl(path);
+    let path_buf = path.to_path_buf();
+    let payload = bytes.to_vec();
+    tokio::task::spawn_blocking(move || crate::file_acl::write_owner_only(&path_buf, &payload))
+        .await
+        .context("写入受保护配置任务失败")?
+        .with_context(|| format!("写入受保护配置失败: {}", path.display()))?;
     Ok(())
 }
 
 /// 收紧内核配置文件权限：Windows 上写保护 DACL（当前用户 + SYSTEM + Administrators，
 /// 剥离继承），Unix 上改为 `0600`。
 ///
-/// 配置含节点凭据明文。历史 `icacls` 实现只授 Administrators/SYSTEM，会剥掉当前
-/// 用户，导致内核读不到配置；这里必须保留当前用户，失败只告警，不阻断启动。
+/// 生产写入走 [`write_protected_config`] / [`crate::file_acl::write_owner_only`]，
+/// 本函数留给单测覆盖「收紧后所有者仍可改写」。
+#[cfg(test)]
 fn tighten_config_acl(path: &std::path::Path) {
     if let Err(error) = crate::file_acl::restrict_to_owner(path) {
         tracing::warn!(
