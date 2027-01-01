@@ -13,6 +13,7 @@
 | TUN / UAC 开关 | 设置中的虚拟网卡 | 首次开启弹出一次 UAC，提权助手托管内核，界面不重启；取消授权时保持原模式并给出可读错误 |
 | 自更新 | 设置页「检查更新」 | 读取 `itva-z/Vane` 最新 release 的 ZIP 与 `.sha256`，校验通过后解压并由独立脚本覆盖安装目录后重启 |
 | 干净退出与系统代理恢复 | 托盘「退出」或进程结束 | 停止订阅任务、内核与调度器；仅当系统代理仍由本应用接管时恢复接管前快照 |
+| 强杀或崩溃后立即恢复系统代理 | 任务管理器结束进程或主进程崩溃 | `--proxy-watch` 子进程在 stdin 意外 EOF 后立刻恢复仍归本应用的系统代理；正常断开先恢复再解除监视 |
 
 ## 如何跑本地门禁
 
@@ -57,6 +58,7 @@ npm --prefix crates/app/ui ci
 - [ ] `crates/app/tests/session.rs`：失败路径释放 `lifecycle` / `active_plan`，并清理本应用接管的系统代理
 - [ ] `crates/app/tests/lifecycle_lock.rs`：`lifecycle > active_plan > db/health` 在争用下于时限内完成
 - [ ] `crates/app/tests/proxy_settings.rs`：Windows 上接管后恢复系统代理，不留下本应用脏状态
+- [ ] `crates/app/tests/proxy_watch.rs`：DISARM 后不恢复；意外 EOF 才恢复；外部改写代理时跳过；重复接管只保留一个监视进程，启动失败不阻断连接
 - [ ] `crates/app/tests/tun_host.rs`：握手 token 不出现在命令行、未认证停滞连接不会堵住后续合法握手、超长握手行被拒绝、未认证并发超限立即拒绝且不堵合法助手、祖先目录下的 `kernels/mihomo.exe` 被拒绝
 - [ ] `crates/app/tests/kernel_path.rs`：内核路径按分量校验，拒绝同名前缀兄弟目录
 - [ ] `crates/app/tests/node_health.rs`：熔断阈值、半开重开、冷却窗口边界（确定性时钟）
@@ -123,4 +125,6 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
 - [ ] 托盘退出后 `mihomo.exe` 与提权助手进程均结束
 - [ ] 由本应用接管的系统代理在退出后恢复
 - [ ] 若退出前系统代理已被其他程序改写，本应用不覆盖外部修改
+- [ ] 连接并接管系统代理后，用任务管理器结束 `Vane.exe`，系统代理应立即回到接管前状态
+- [ ] 正常断开或退出后，任务管理器中不应残留 `--proxy-watch` 进程
 - [ ] 单文件包解压中途杀掉进程后，再次运行同一安装包能得到完整目录并启动 `Vane.exe`
