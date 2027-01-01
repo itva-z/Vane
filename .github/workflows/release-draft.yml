@@ -220,6 +220,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
           TAG: ${{ inputs.tag }}
           ZIP: ${{ steps.artifacts.outputs.zip }}
@@ -247,6 +248,7 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP "vane-release-notes.md"
           Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
           gh release create $env:TAG `
+            --repo "$env:GITHUB_REPOSITORY" `
             --draft `
             --target "$env:GITHUB_SHA" `
             --title "Vane $($env:VERSION)" `
