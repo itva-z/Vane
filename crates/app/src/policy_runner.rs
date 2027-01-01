@@ -5,11 +5,14 @@
 //! - 连续失败 3 次：在候选池里探测，换到第一个探测成功的节点；
 //! - 池内候选全死：扩展候选池（排除刚失败的节点）后重试；
 //! - 扩展后仍无可用节点：进入降级慢重试（不再每 30 秒热加载一次配置）；
-//! - 网络环境变化（换 Wi-Fi / 唤醒）：丢掉旧失败计数，尽早重试。
+//! - 预算耗尽后：按退避窗口做低频恢复检查，网络或节点恢复后回到正常换线；
+//! - 网络环境变化（换 Wi-Fi / 唤醒）：丢掉旧失败计数与切换预算，尽早重试。
 //!
 //! 手动模式和直连模式完全不探测、不写入：出口是用户的决定。
+//! 恢复检查走既有 `failover_once`：探测在 `lifecycle` 之外，提交用 `try_lock`，
+//! 用户的手动切换、断开、重连可以随时抢占。
 
-use crate::policy::{Decision, Policy};
+use crate::policy::{auto_mode_active, Decision, Policy};
 use crate::service::failover::{failover_once, probe_alive, FailoverOutcome, FailoverTrigger};
 use crate::state::AppState;
 use std::time::Duration;
@@ -39,9 +42,10 @@ pub async fn run(app: tauri::AppHandle) {
             _ = tokio::time::sleep(wait) => false,
         };
         if woken {
-            // 网络换了：上一轮的失败计数描述的是另一张网，不能拿来决定
-            // “现在还要不要等”（Degraded 慢重试会白等约 3 分钟）。
+            // 网络换了：上一轮的失败计数和切换预算描述的是另一张网，不能拿来
+            // 决定“现在还要不要等 / 还能不能换”。换网后立刻进入下一轮巡检。
             policy.on_network_change();
+            told_degraded = false;
             app.state::<AppState>().node_health.clear();
         }
     }
@@ -80,7 +84,7 @@ async fn tick(
             return PROBE_INTERVAL;
         }
     };
-    if mode != "auto" {
+    if !auto_mode_active(true, false, &mode) {
         policy.reset();
         *told_degraded = false;
         return PROBE_INTERVAL;

@@ -17,10 +17,13 @@
 //! Switching --连续失败×3、预算未用完--> Switching
 //! Switching --连续失败×3、预算用完--> Degraded --探测成功--> Healthy
 //! Degraded --再失败约 3 分钟、预算未用完--> Switching（慢重试）
+//! Degraded --预算用完、冷却窗口走满--> Switching（低频恢复）
+//! 网络变化 / 休眠唤醒 --> 清零失败计数与切换预算，Degraded 回到 Healthy
 //! ```
 //!
 //! 预算是“一次故障周期最多换 2 个节点”：第一个候选也可能已经坏了，
 //! 但绝不能把整份订阅轮询一遍。新节点探测成功后预算清零，下一次故障重新计数。
+//! 网络换了或机器刚醒时，旧窗口描述的是另一张网，预算一并清零。
 
 /// 运行实例（会话）是否已变化。
 ///
@@ -43,6 +46,20 @@ pub const MAX_SWITCHES_PER_EPOCH: u32 = 2;
 /// 窗口从每次换线失败后重新起算（`on_switch_failed` 清零计数）。
 pub const DEGRADED_RETRY_FAILURES: u32 = 18;
 
+/// 预算耗尽后的恢复窗口上限：约 15 分钟（90 × 10s 巡检）。
+///
+/// 第一次恢复仍等 [`DEGRADED_RETRY_FAILURES`]，失败后窗口翻倍，但不超过该上限，
+/// 避免长期故障时每 3 分钟打一轮候选探测。
+pub const DEGRADED_RECOVERY_MAX_FAILURES: u32 = 90;
+
+/// 自动换线与 Degraded 恢复是否允许在本轮运行。
+///
+/// 未连接、直连或手动模式时后台不得探测、换线或做恢复检查：用户断开或
+/// 手动选节点后，出口只由用户决定。
+pub fn auto_mode_active(connected: bool, direct: bool, selection_mode: &str) -> bool {
+    connected && !direct && selection_mode == "auto"
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
     /// 未连接、直连或手动模式：策略不参与。
@@ -53,7 +70,7 @@ pub enum Phase {
     Suspect,
     /// 已换线，等待新节点的探测结果。
     Switching,
-    /// 候选全部不可用或预算用完：只提示，不再写出口。
+    /// 候选全部不可用或预算用完：提示用户，按冷却窗口低频再试。
     Degraded,
 }
 
@@ -63,7 +80,7 @@ pub enum Decision {
     Suspect,
     /// 现在换线：调用方去探测候选并写 `PUT /proxies/PROXY`。
     Failover,
-    /// 已无候选可换：提示用户，不再尝试。
+    /// 已无候选可换：提示用户，等待冷却后再试。
     Degraded,
 }
 
@@ -77,6 +94,8 @@ pub struct Policy {
     /// 换线记录要回答「这次故障从什么时候开始」；只存失败次数无法还原。
     /// 成功、换线、降级、换网都会清零，下一次故障重新起算。
     failure_started_at: Option<u64>,
+    /// 预算耗尽后的恢复退避档位。0 表示下一轮仍按慢重试窗口等待。
+    recovery_shift: u32,
 }
 
 impl Policy {
@@ -101,12 +120,30 @@ impl Policy {
     pub fn switches(&self) -> u32 {
         self.switches
     }
+
+    #[allow(dead_code)]
+    pub fn recovery_shift(&self) -> u32 {
+        self.recovery_shift
+    }
+
+    /// 当前 Degraded 窗口需要攒满的连续失败次数。
+    fn degraded_wait_failures(&self) -> u32 {
+        if self.switches < MAX_SWITCHES_PER_EPOCH {
+            return DEGRADED_RETRY_FAILURES;
+        }
+        let shift = self.recovery_shift.min(8);
+        DEGRADED_RETRY_FAILURES
+            .saturating_mul(1u32 << shift)
+            .min(DEGRADED_RECOVERY_MAX_FAILURES)
+    }
+
     /// 连接开始/停止、切到手动或直连时调用：丢弃上一轮故障状态。
     pub fn reset(&mut self) {
         self.phase = Phase::Idle;
         self.failures = 0;
         self.switches = 0;
         self.failure_started_at = None;
+        self.recovery_shift = 0;
     }
 
     /// 喂入一次“当前出口的端到端探测结果”。
@@ -119,6 +156,7 @@ impl Policy {
             if self.phase == Phase::Degraded {
                 // 恢复不等于“切回”：我们从未离开当前节点，只是解除故障提示。
                 self.switches = 0;
+                self.recovery_shift = 0;
                 self.phase = Phase::Healthy;
                 return Decision::Healthy;
             }
@@ -127,6 +165,7 @@ impl Policy {
             if recovered {
                 // 新节点已经稳定：本次故障周期结束，预算清零。
                 self.switches = 0;
+                self.recovery_shift = 0;
             }
             return Decision::Healthy;
         }
@@ -136,20 +175,22 @@ impl Policy {
             self.failure_started_at = Some(now);
         }
         if self.phase == Phase::Degraded {
-            // 已经放弃自动重试：先维持提示；攒够慢重试窗口再试一次（预算照旧生效）。
-            // 只比 `DEGRADED_RETRY_FAILURES`：`on_switch_failed` 已把计数清零，
+            // 已经放弃自动重试：先维持提示；攒够窗口再试一次。
+            // 预算未用完时窗口固定为慢重试；预算用完后窗口按失败次数退避，
+            // 上限 [`DEGRADED_RECOVERY_MAX_FAILURES`]，避免永久卡死或高频探测。
+            // 只比窗口长度：`on_switch_failed` 已把计数清零，
             // 窗口从“本次换线失败”重新起算。旧实现比 `FAILURES_BEFORE_ACTION + DEGRADED_RETRY_FAILURES`
             // 是为了补偿入口处残留的计数，但换线失败时计数通常早已越过该值
             // （上一轮慢重试就是攒满它才触发的），于是下一次探测失败立刻越过阈值
             // 再 Failover——慢重试退化成“上一轮尝试结束就立即重试”。
-            if self.failures < DEGRADED_RETRY_FAILURES {
+            if self.failures < self.degraded_wait_failures() {
                 return Decision::Degraded;
             }
         } else if self.failures < FAILURES_BEFORE_ACTION {
             self.phase = Phase::Suspect;
             return Decision::Suspect;
         }
-        if self.switches >= MAX_SWITCHES_PER_EPOCH {
+        if self.switches >= MAX_SWITCHES_PER_EPOCH && self.phase != Phase::Degraded {
             self.phase = Phase::Degraded;
             return Decision::Degraded;
         }
@@ -158,8 +199,16 @@ impl Policy {
     }
 
     /// 换线成功：次数 +1，等待新节点证明自己。
+    ///
+    /// 预算耗尽后的恢复换线开启新的故障周期：本次切换计为该周期的第 1 次，
+    /// 否则 `switches` 会继续停在上限，新节点稍有抖动就会立刻再次 Degraded。
     pub fn on_switched(&mut self) {
-        self.switches = self.switches.saturating_add(1);
+        if self.switches >= MAX_SWITCHES_PER_EPOCH {
+            self.switches = 1;
+            self.recovery_shift = 0;
+        } else {
+            self.switches = self.switches.saturating_add(1);
+        }
         self.failures = 0;
         self.failure_started_at = None;
         self.phase = Phase::Switching;
@@ -177,7 +226,7 @@ impl Policy {
     }
 
     /// 池里已经没有可换的节点 / 配置无法加载：进入 Degraded，走慢重试。
-    /// 只有当前出口重新探测成功（或用户手动操作）才会离开。
+    /// 当前出口重新探测成功、冷却窗口走满后的恢复换线、换网，或用户手动操作才会离开。
     ///
     /// 必须清零 `failures`：慢重试窗口要从“本次尝试结束”重新起算。旧实现保留计数，
     /// 而进入本函数时计数通常已 ≥ `FAILURES_BEFORE_ACTION + DEGRADED_RETRY_FAILURES`
@@ -189,20 +238,26 @@ impl Policy {
         self.failures = 0;
         self.failure_started_at = None;
         self.phase = Phase::Degraded;
+        if self.switches >= MAX_SWITCHES_PER_EPOCH {
+            // 预算耗尽后的恢复尝试失败：拉长下一轮冷却，但不超过上限。
+            self.recovery_shift = self.recovery_shift.saturating_add(1);
+        }
     }
 
     /// 网络环境变了（切换 Wi-Fi / 插拔网线 / 休眠唤醒 / 换 IP）。
     ///
-    /// 旧的失败计数描述的是另一张网，不能再用来决定“现在还要不要等”。
-    /// 把失败计数清零并把 Degraded 放回 Healthy：假如下一轮仍然探测失败，
-    /// 约 30 秒就能重新走到换线（旧实现要等满慢重试窗口约 3 分钟），
-    /// 而切换预算不动——同一故障周期仍然不会来回跳。
+    /// 旧的失败计数和切换预算描述的是另一张网，不能再用来决定“现在还要不要等”
+    /// 或“还能不能换”。清零失败计数与切换窗口，并把 Degraded 放回 Healthy：
+    /// 假如下一轮仍然探测失败，约 30 秒就能重新走到换线，而不会被上一张网
+    /// 耗尽的预算卡住。空闲策略（未连接 / 手动 / 直连）保持不动。
     pub fn on_network_change(&mut self) {
         if self.phase == Phase::Idle {
             return;
         }
         self.failures = 0;
         self.failure_started_at = None;
+        self.switches = 0;
+        self.recovery_shift = 0;
         if self.phase == Phase::Degraded {
             self.phase = Phase::Healthy;
         }
@@ -413,39 +468,127 @@ mod tests {
         assert_eq!(policy.on_probe(false, 2_000), Decision::Failover);
     }
 
-    /// 预算用完就是真的用完：慢重试也不能越过 `MAX_SWITCHES_PER_EPOCH`。
-    #[test]
-    fn degraded_does_not_retry_when_budget_is_spent() {
-        let mut policy = Policy::new();
+    fn exhaust_budget(policy: &mut Policy) {
         for _ in 0..MAX_SWITCHES_PER_EPOCH {
-            fail_n(&mut policy, FAILURES_BEFORE_ACTION);
+            fail_n(policy, FAILURES_BEFORE_ACTION);
             policy.on_switched();
         }
-        fail_n(&mut policy, FAILURES_BEFORE_ACTION);
+        fail_n(policy, FAILURES_BEFORE_ACTION);
         assert_eq!(policy.phase(), Phase::Degraded);
+        assert_eq!(policy.switches(), MAX_SWITCHES_PER_EPOCH);
+    }
+
+    /// 预算刚用完时仍先走满冷却，避免刚 Degraded 就立刻再扫候选。
+    #[test]
+    fn degraded_waits_before_budget_exhausted_recovery() {
+        let mut policy = Policy::new();
+        exhaust_budget(&mut policy);
+        // 进入 Degraded 时已经攒了 3 次失败；再失败到窗口前仍不得换线。
         assert_eq!(
-            fail_n(&mut policy, DEGRADED_RETRY_FAILURES + 10),
+            fail_n(
+                &mut policy,
+                DEGRADED_RETRY_FAILURES - FAILURES_BEFORE_ACTION - 1
+            ),
             Decision::Degraded
+        );
+        assert_eq!(policy.on_probe(false, 2_000), Decision::Failover);
+        assert_eq!(
+            policy.switches(),
+            MAX_SWITCHES_PER_EPOCH,
+            "恢复尝试本身不改预算"
         );
     }
 
+    /// 预算耗尽后的恢复失败必须拉长下一轮冷却，且窗口有上限。
     #[test]
-    fn network_change_releases_degraded_without_resetting_budget() {
+    fn budget_exhausted_recovery_backs_off_and_caps() {
         let mut policy = Policy::new();
-        fail_n(&mut policy, FAILURES_BEFORE_ACTION);
-        policy.on_switched();
-        // 换到新节点后又失败到 Degraded：预算里已经花掉 1 次。
-        fail_n(&mut policy, FAILURES_BEFORE_ACTION);
+        exhaust_budget(&mut policy);
+        fail_n(
+            &mut policy,
+            DEGRADED_RETRY_FAILURES - FAILURES_BEFORE_ACTION,
+        );
+        assert_eq!(policy.phase(), Phase::Switching);
         policy.on_switch_failed();
-        assert_eq!(policy.phase(), Phase::Degraded);
+        assert_eq!(policy.recovery_shift(), 1);
+        assert_eq!(
+            fail_n(&mut policy, DEGRADED_RETRY_FAILURES * 2 - 1),
+            Decision::Degraded,
+            "第一次恢复失败后窗口应翻倍"
+        );
+        assert_eq!(policy.on_probe(false, 3_000), Decision::Failover);
+
+        policy.on_switch_failed();
+        policy.on_switch_failed();
+        policy.on_switch_failed();
+        policy.on_switch_failed();
+        assert!(
+            policy.degraded_wait_failures() <= DEGRADED_RECOVERY_MAX_FAILURES,
+            "退避窗口不得超过上限"
+        );
+        assert_eq!(
+            policy.degraded_wait_failures(),
+            DEGRADED_RECOVERY_MAX_FAILURES
+        );
+        assert_eq!(
+            fail_n(&mut policy, DEGRADED_RECOVERY_MAX_FAILURES - 1),
+            Decision::Degraded
+        );
+        assert_eq!(policy.on_probe(false, 4_000), Decision::Failover);
+    }
+
+    /// 恢复换线成功后开启新周期：当前节点再失败仍可按预算换线。
+    #[test]
+    fn budget_exhausted_recovery_success_starts_a_new_epoch() {
+        let mut policy = Policy::new();
+        exhaust_budget(&mut policy);
+        fail_n(
+            &mut policy,
+            DEGRADED_RETRY_FAILURES - FAILURES_BEFORE_ACTION,
+        );
+        policy.on_switched();
+        assert_eq!(policy.switches(), 1, "恢复切换计入新周期的第 1 次");
+        assert_eq!(policy.recovery_shift(), 0);
+        assert_eq!(policy.on_probe(true, 5_000), Decision::Healthy);
+        assert_eq!(policy.phase(), Phase::Healthy);
+        assert_eq!(policy.switches(), 0);
+        assert_eq!(
+            fail_n(&mut policy, FAILURES_BEFORE_ACTION),
+            Decision::Failover
+        );
+    }
+
+    /// 当前出口自己恢复时，预算耗尽状态也必须清掉。
+    #[test]
+    fn budget_exhausted_releases_when_current_exit_recovers() {
+        let mut policy = Policy::new();
+        exhaust_budget(&mut policy);
+        assert_eq!(policy.on_probe(true, 2_000), Decision::Healthy);
+        assert_eq!(policy.phase(), Phase::Healthy);
+        assert_eq!(policy.switches(), 0);
+        assert_eq!(policy.recovery_shift(), 0);
+    }
+
+    #[test]
+    fn network_change_resets_spent_budget_and_degraded() {
+        let mut policy = Policy::new();
+        exhaust_budget(&mut policy);
+        policy.on_switch_failed();
+        assert_eq!(policy.recovery_shift(), 1);
 
         policy.on_network_change();
         assert_eq!(policy.phase(), Phase::Healthy, "换网后应重新观察");
-        assert_eq!(policy.switches(), 1, "预算不能被换网重置（否则会来回跳）");
+        assert_eq!(policy.switches(), 0, "换网必须清掉上一张网的切换窗口");
+        assert_eq!(policy.recovery_shift(), 0);
         assert_eq!(
-            fail_n(&mut policy, FAILURES_BEFORE_ACTION),
+            fail_n(&mut policy, FAILURES_BEFORE_ACTION - 1),
+            Decision::Suspect,
+            "换网后仍要走满连续失败阈值，防抖不能丢"
+        );
+        assert_eq!(
+            policy.on_probe(false, 2_000),
             Decision::Failover,
-            "换网后约 30s 就该重试，而不是等满慢重试窗口"
+            "换网后约 30s 就该重试，且预算已恢复"
         );
     }
 
@@ -455,16 +598,32 @@ mod tests {
         policy.on_network_change();
         assert_eq!(policy.phase(), Phase::Idle);
         assert_eq!(policy.failures(), 0);
+        assert_eq!(policy.switches(), 0);
     }
 
     #[test]
     fn reset_drops_all_previous_state() {
         let mut policy = Policy::new();
-        fail_n(&mut policy, FAILURES_BEFORE_ACTION);
-        policy.on_switched();
+        exhaust_budget(&mut policy);
+        policy.on_switch_failed();
         policy.reset();
         assert_eq!(policy.phase(), Phase::Idle);
         assert_eq!(policy.switches(), 0);
         assert_eq!(policy.failures(), 0);
+        assert_eq!(policy.recovery_shift(), 0);
+    }
+
+    #[test]
+    fn auto_mode_guard_blocks_manual_direct_and_disconnect() {
+        assert!(auto_mode_active(true, false, "auto"));
+        assert!(
+            !auto_mode_active(false, false, "auto"),
+            "用户断开后后台恢复不得继续"
+        );
+        assert!(
+            !auto_mode_active(true, false, "manual"),
+            "手动模式不得被后台恢复改出口"
+        );
+        assert!(!auto_mode_active(true, true, "auto"), "直连模式不换线");
     }
 }
