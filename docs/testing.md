@@ -50,6 +50,7 @@ npm --prefix crates/app/ui ci
 - [ ] 前端依赖缺失时 `scripts/check.sh` 失败并提示安装命令
 - [ ] `cargo test -p vane-sfx`：路径穿越拒绝（含嵌套 `..`、绝对/根路径；Windows 上还有盘符与 `\\?\` 路径）、完整解压、中断后再次启动能恢复
 - [ ] `cargo test -p vane-core-manager file_acl`：运行期配置 ACL 收紧后所有者仍可改写；Windows 上校验保护 DACL（当前用户 + SYSTEM + Administrators，无 Everyone/Users）
+- [ ] `cargo test -p vane-core-manager restore_reapplies_config_acl`：配置回滚写回后仍保持收紧后的权限/ACL
 - [ ] `crates/app/tests/tun_host.rs`：握手 token 不出现在命令行、未认证停滞连接不会堵住后续合法握手、超长握手行被拒绝、未认证并发超限立即拒绝且不堵合法助手、祖先目录下的 `kernels/mihomo.exe` 被拒绝
 - [ ] `crates/app/tests/kernel_path.rs`：内核路径按分量校验，拒绝同名前缀兄弟目录
 - [ ] `crates/app/tests/node_health.rs`：熔断阈值、半开重开、冷却窗口边界（确定性时钟）

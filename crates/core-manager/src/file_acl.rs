@@ -249,6 +249,45 @@ mod windows_acl {
     }
 
     #[cfg(test)]
+    pub(super) fn assert_protected_owner_system_admin(path: &Path) {
+        let sddl = file_dacl_sddl(path).expect("应能读取受保护 DACL");
+        let user = current_user_sid_string().unwrap();
+        // GitHub `windows-latest` 默认以本地 Administrator 运行，SDDL 会把该 SID
+        // 写成别名 `LA`，而不是完整的 `S-1-5-21-…-500`。
+        let grants_current_user = sddl.contains(&user)
+            || (user.ends_with("-500") && (sddl.contains(";;;LA)") || sddl.contains(";LA)")));
+        assert!(
+            grants_current_user,
+            "DACL 必须保留当前用户，否则内核读不到配置: user={user} sddl={sddl}"
+        );
+        assert!(
+            sddl.contains(";;;SY)") || sddl.contains(";SY)") || sddl.contains("S-1-5-18"),
+            "DACL 应包含 SYSTEM: {sddl}"
+        );
+        assert!(
+            sddl.contains(";;;BA)") || sddl.contains(";BA)") || sddl.contains("S-1-5-32-544"),
+            "DACL 应包含 Administrators: {sddl}"
+        );
+        for banned in [
+            ";;;WD)",
+            ";;;BU)",
+            ";;;AU)",
+            ";;;IU)",
+            ";WD)",
+            ";BU)",
+            ";AU)",
+            "S-1-1-0",
+            "S-1-5-32-545",
+            "S-1-5-11",
+        ] {
+            assert!(
+                !sddl.contains(banned),
+                "DACL 不得授予其他普通用户/Everyone ({banned}): {sddl}"
+            );
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn current_user_sid_string() -> io::Result<String> {
         use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 
@@ -267,6 +306,30 @@ mod windows_acl {
                 sid_ptr, len,
             )))
         }
+    }
+}
+
+/// 测试用：断言文件已被收成所有者可访问。
+#[cfg(test)]
+pub(crate) fn assert_restricted(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode,
+            0o600,
+            "Unix 上运行期配置应为 0600: {}",
+            path.display()
+        );
+    }
+    #[cfg(windows)]
+    {
+        windows_acl::assert_protected_owner_system_admin(path);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
     }
 }
 
@@ -304,43 +367,7 @@ mod tests {
         let path = dir.path().join("mihomo-current.json");
         std::fs::write(&path, b"{\"password\":\"secret\"}").unwrap();
         restrict_to_owner(&path).unwrap();
-
-        let sddl = windows_acl::file_dacl_sddl(&path).expect("应能读取受保护 DACL");
-        let user = windows_acl::current_user_sid_string().unwrap();
-        // GitHub `windows-latest` 默认以本地 Administrator 运行，SDDL 会把该 SID
-        // 写成别名 `LA`，而不是完整的 `S-1-5-21-…-500`。
-        let grants_current_user = sddl.contains(&user)
-            || (user.ends_with("-500") && (sddl.contains(";;;LA)") || sddl.contains(";LA)")));
-        assert!(
-            grants_current_user,
-            "DACL 必须保留当前用户，否则内核读不到配置: user={user} sddl={sddl}"
-        );
-        assert!(
-            sddl.contains(";;;SY)") || sddl.contains(";SY)") || sddl.contains("S-1-5-18"),
-            "DACL 应包含 SYSTEM: {sddl}"
-        );
-        assert!(
-            sddl.contains(";;;BA)") || sddl.contains(";BA)") || sddl.contains("S-1-5-32-544"),
-            "DACL 应包含 Administrators: {sddl}"
-        );
-        for banned in [
-            ";;;WD)",
-            ";;;BU)",
-            ";;;AU)",
-            ";;;IU)",
-            ";WD)",
-            ";BU)",
-            ";AU)",
-            "S-1-1-0",
-            "S-1-5-32-545",
-            "S-1-5-11",
-        ] {
-            assert!(
-                !sddl.contains(banned),
-                "DACL 不得授予其他普通用户/Everyone ({banned}): {sddl}"
-            );
-        }
-
+        windows_acl::assert_protected_owner_system_admin(&path);
         std::fs::write(&path, b"rewritten").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"rewritten");
     }

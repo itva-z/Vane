@@ -42,6 +42,17 @@ const HANDSHAKE_LINE_MAX: usize = 4096;
 /// 尚未通过口令校验的并发握手上限。超限立即拒绝，不排队，避免占满后堵住合法助手。
 const MAX_UNAUTH_HANDSHAKES: usize = 8;
 
+/// 未认证握手名额：离开作用域（含 handshake 被取消/panic）时自动归还。
+struct UnauthGuard<'a> {
+    host: &'a TunHost,
+}
+
+impl Drop for UnauthGuard<'_> {
+    fn drop(&mut self) {
+        self.host.unauth_handshakes.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// 通道上的一帧消息：请求（有 `cmd`）、应答（有 `id` + `ok`）或事件（有 `event`）。
 #[derive(Serialize, Deserialize, Default)]
 struct Frame {
@@ -202,33 +213,30 @@ impl TunHost {
         }
     }
 
-    fn try_begin_unauth(&self) -> bool {
+    fn try_begin_unauth(&self) -> Option<UnauthGuard<'_>> {
         loop {
             let current = self.unauth_handshakes.load(Ordering::SeqCst);
             if current >= MAX_UNAUTH_HANDSHAKES {
-                return false;
+                return None;
             }
             if self
                 .unauth_handshakes
                 .compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
-                return true;
+                return Some(UnauthGuard { host: self });
             }
         }
     }
 
-    fn end_unauth(&self) {
-        self.unauth_handshakes.fetch_sub(1, Ordering::SeqCst);
-    }
-
     async fn handle_incoming(&self, stream: tokio::net::TcpStream) {
-        if !self.try_begin_unauth() {
-            tracing::warn!("未认证握手并发已达上限，拒绝连接");
-            return;
-        }
-        let handshake_result = handshake(stream, &self.token).await;
-        self.end_unauth();
+        let handshake_result = {
+            let Some(_guard) = self.try_begin_unauth() else {
+                tracing::warn!("未认证握手并发已达上限，拒绝连接");
+                return;
+            };
+            handshake(stream, &self.token).await
+        };
         let Some((write_half, lines)) = handshake_result else {
             tracing::warn!("忽略无法识别的本地连接");
             return;
