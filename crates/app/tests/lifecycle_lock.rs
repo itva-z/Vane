@@ -1,5 +1,11 @@
 //! 锁顺序确定性回归：`lifecycle > active_plan > db/health`。
 //! 只使用与生产相同的锁类型，不拉起 Tauri / WebView2。
+//!
+//! 本文件验证相同锁类型按文档顺序在争用下可完成。构造生产 `AppState` 需要
+//! `state::init` 的真实数据库、凭据后端与内核管理器，且 `vane-app` 的 lib 测试
+//! 在 Windows 上会加载 WebView2，因此这里保持独立锁夹具。
+//! 生产 `session::apply` / `session::stop` 的锁顺序由
+//! `session.rs` 的 `documented_lock_order_survives_failed_apply_and_concurrent_stop` 覆盖。
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
