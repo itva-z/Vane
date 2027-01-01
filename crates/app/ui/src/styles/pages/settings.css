@@ -238,3 +238,21 @@
   display: flex;
   gap: 8px;
 }
+
+.update-progress {
+  margin-top: 6px;
+}
+
+.update-progress-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-segmented);
+  overflow: hidden;
+}
+
+.update-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--mac-blue);
+  transition: width var(--transition-normal);
+}

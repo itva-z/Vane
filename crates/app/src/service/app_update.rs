@@ -1,16 +1,19 @@
 //! 应用自更新：检查 GitHub Releases、下载校验、生成替换脚本并重启。
 //!
 //! 安装包的解析与校验在 [`vane_core_manager::app_update`]；本模块只处理本机路径、
-//! 可写性检查与进程替换。
+//! 可写性检查、进度事件与进程替换。
 
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
 use crate::update_script::{self, Plan};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use tauri::Emitter;
+use vane_core_manager::app_update::UpdateProgress;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const EXE_NAME: &str = "Vane.exe";
+const PROGRESS_EVENT: &str = "app-update-progress";
 
 #[derive(Serialize)]
 pub struct AppUpdateDto {
@@ -58,11 +61,28 @@ pub async fn install_inner(state: &AppState, app: &tauri::AppHandle) -> CommandR
     ensure_writable(&install_dir)?;
     let staging_root = staging_root();
 
+    emit_progress(
+        app,
+        UpdateProgress::new(
+            vane_core_manager::app_update::UpdateStage::Downloading,
+            0,
+            None,
+        ),
+    );
+
     let mut staged = None;
     let mut last: Option<anyhow::Error> = None;
     for offset in 0..routes.len() {
         let route = &routes[(start + offset) % routes.len()];
-        match vane_core_manager::app_update::stage(&route.client, &release, &staging_root).await {
+        let handle = app.clone();
+        match vane_core_manager::app_update::stage_with_progress(
+            &route.client,
+            &release,
+            &staging_root,
+            move |progress| emit_progress(&handle, progress),
+        )
+        .await
+        {
             Ok(path) => {
                 tracing::info!("更新包已就绪（经 {}）", route.label);
                 staged = Some(path);
@@ -78,6 +98,15 @@ pub async fn install_inner(state: &AppState, app: &tauri::AppHandle) -> CommandR
         Some(error) => CommandError::from_anyhow("APP_UPDATE_FAILED", &error),
         None => CommandError::new("APP_UPDATE_FAILED", "没有可用的下载路由"),
     })?;
+
+    emit_progress(
+        app,
+        UpdateProgress::new(
+            vane_core_manager::app_update::UpdateStage::Ready,
+            1,
+            Some(1),
+        ),
+    );
 
     let log_path = staging_root.join("update.log");
     let script = update_script::render(&Plan {
@@ -105,6 +134,10 @@ pub async fn install_inner(state: &AppState, app: &tauri::AppHandle) -> CommandR
     ))
 }
 
+fn emit_progress(app: &tauri::AppHandle, progress: UpdateProgress) {
+    let _ = app.emit(PROGRESS_EVENT, progress);
+}
+
 /// 更新请求的路由候选：应用自身代理 → 系统代理 → 直连。
 struct Route {
     label: String,
@@ -116,10 +149,29 @@ async fn routes(state: &AppState) -> Vec<Route> {
         Ok(status) if status.running => Some(status.port),
         _ => None,
     };
+    let own_port = match own_port {
+        Some(port) if vane_core_manager::app_update::proxy_reachable(port).await => Some(port),
+        Some(port) => {
+            tracing::warn!("本地代理端口 {port} 不可达，更新请求跳过该路由");
+            None
+        }
+        None => None,
+    };
     let system_proxy = super::read_system_proxy_cached(state)
         .ok()
         .filter(|proxy| proxy.enable && !proxy.host.is_empty() && proxy.port != 0)
         .map(|proxy| format!("{}:{}", proxy.host, proxy.port));
+    let system_proxy = match system_proxy {
+        Some(endpoint) => {
+            if system_proxy_reachable(&endpoint).await {
+                Some(endpoint)
+            } else {
+                tracing::warn!("系统代理 {endpoint} 不可达，更新请求跳过该路由");
+                None
+            }
+        }
+        None => None,
+    };
     let mut routes = Vec::new();
     for url in vane_core_manager::app_update::route_plan(own_port, system_proxy) {
         match client_for(&url) {
@@ -128,6 +180,20 @@ async fn routes(state: &AppState) -> Vec<Route> {
         }
     }
     routes
+}
+
+async fn system_proxy_reachable(endpoint: &str) -> bool {
+    let trimmed = endpoint
+        .trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let Some((host, port)) = trimmed.rsplit_once(':') else {
+        return false;
+    };
+    let Ok(port) = port.parse::<u16>() else {
+        return false;
+    };
+    vane_core_manager::app_update::endpoint_reachable(host, port).await
 }
 
 async fn find_release(
@@ -150,6 +216,7 @@ async fn find_release(
 }
 
 fn client_for(route: &str) -> CommandResult<reqwest::Client> {
+    // 只限制连接与单次读空闲：整包 `.timeout()` 会把慢速网络下的 ~40MB 下载误杀。
     let mut builder = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .read_timeout(std::time::Duration::from_secs(60))
@@ -159,6 +226,8 @@ fn client_for(route: &str) -> CommandResult<reqwest::Client> {
             CommandError::from_anyhow("APP_UPDATE_FAILED", &anyhow::Error::new(error))
         })?;
         builder = builder.proxy(proxy);
+    } else {
+        builder = builder.no_proxy();
     }
     builder
         .build()

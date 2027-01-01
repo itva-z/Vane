@@ -5,6 +5,8 @@ import { invoke as invokeRaw } from "@tauri-apps/api/core";
 const DEFAULT_IPC_TIMEOUT_MS = 20_000;
 /** 长任务（订阅拉取、测速、备份/恢复、导出、启动内核）放宽上限。 */
 const LONG_IPC_TIMEOUT_MS = 120_000;
+/** 应用自更新要下载约 40MB 安装包，慢速网络下不能按 120 秒掐断。 */
+const APP_UPDATE_IPC_TIMEOUT_MS = 30 * 60_000;
 
 function invoke<T>(
   cmd: string,
@@ -465,6 +467,14 @@ export interface AppUpdateInfo {
   error: string | null;
 }
 
+/// 应用自更新进度（后端 `app-update-progress` 事件）。
+export interface AppUpdateProgress {
+  stage: "downloading" | "verifying" | "ready";
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+}
+
 /** 订阅配置的使用方式。 */
 export type ClashMode = "rewrite" | "passthrough";
 
@@ -577,7 +587,7 @@ export const api = {
     invoke<string>("install_kernel_update", { id }, LONG_IPC_TIMEOUT_MS),
   checkAppUpdate: () =>
     invoke<AppUpdateInfo>("check_app_update", undefined, LONG_IPC_TIMEOUT_MS),
-  installAppUpdate: () => invoke<string>("install_app_update", undefined, LONG_IPC_TIMEOUT_MS),
+  installAppUpdate: () => invoke<string>("install_app_update", undefined, APP_UPDATE_IPC_TIMEOUT_MS),
   listRules: () => invoke<RuleDto[]>("list_rules"),
   addRule: (kind: string, value: string, target: string) =>
     invoke<number>("add_rule", { kind, value, target }),

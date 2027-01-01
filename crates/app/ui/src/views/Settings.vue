@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 设置页：分组卡片直接展示可调项。风险开关留在对应分组里，不再套一层「高级设置」。
-import { computed, onMounted, ref, watch } from "vue";
-import { api, type AppUpdateInfo, type DohStatus, type KernelUpdateInfo, type RuleDto } from "../api";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { api, type AppUpdateInfo, type AppUpdateProgress, type DohStatus, type KernelUpdateInfo, type RuleDto } from "../api";
 import {
   applyTheme,
   currentTheme,
@@ -31,7 +32,12 @@ const updateBusy = ref(false);
 /** 应用自更新：检查结果与安装状态。安装成功后进程会退出并重启，界面不再回写。 */
 const appUpdate = ref<AppUpdateInfo | null>(null);
 const appUpdateBusy = ref(false);
+const appUpdateProgress = ref<AppUpdateProgress | null>(null);
+let unlistenAppUpdate: UnlistenFn | null = null;
 const appUpdateLine = computed(() => {
+  if (appUpdateBusy.value && appUpdateProgress.value) {
+    return appUpdateProgressText(appUpdateProgress.value);
+  }
   if (appUpdate.value?.error) return `检查失败：${appUpdate.value.error}`;
   if (appUpdate.value?.available) {
     return `发现新版本 v${appUpdate.value.latest}（当前 v${appUpdate.value.current}）`;
@@ -39,6 +45,29 @@ const appUpdateLine = computed(() => {
   if (appUpdate.value) return `已是最新版本（v${appUpdate.value.current}）`;
   return "从 GitHub Releases 检查并安装新版本";
 });
+const appUpdatePercent = computed(() => {
+  const progress = appUpdateProgress.value;
+  if (!progress) return 0;
+  if (progress.stage === "verifying" || progress.stage === "ready") return 100;
+  return progress.percent ?? 0;
+});
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function appUpdateProgressText(progress: AppUpdateProgress): string {
+  if (progress.stage === "verifying") return "正在校验更新包…";
+  if (progress.stage === "ready") return "更新包已就绪，即将重启…";
+  if (progress.total && progress.total > 0) {
+    const percent = progress.percent ?? 0;
+    return `正在下载 ${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)}（${percent}%）`;
+  }
+  if (progress.downloaded > 0) return `正在下载 ${formatBytes(progress.downloaded)}`;
+  return "正在连接下载…";
+}
 
 const rules = ref<RuleDto[]>([]);
 const ruleKind = ref("domain_suffix");
@@ -138,12 +167,24 @@ watch(
 onMounted(async () => {
   void loadDohStatus();
   try {
+    unlistenAppUpdate = await listen<AppUpdateProgress>("app-update-progress", (event) => {
+      appUpdateProgress.value = event.payload;
+    });
+  } catch {
+    // 预览环境可能没有事件通道，不影响检查更新
+  }
+  try {
     const port = await api.getProxyPort();
     if (!portEditing.value && !portDirty.value) portInput.value = port;
     state.port = port;
   } catch {
     // 拉不到就用 state.port，不打断设置页
   }
+});
+
+onUnmounted(() => {
+  unlistenAppUpdate?.();
+  unlistenAppUpdate = null;
 });
 
 async function savePort() {
@@ -306,11 +347,18 @@ async function installAppUpdate() {
   });
   if (!ok) return;
   appUpdateBusy.value = true;
+  appUpdateProgress.value = {
+    stage: "downloading",
+    downloaded: 0,
+    total: null,
+    percent: null,
+  };
   try {
     showNotice(await api.installAppUpdate(), "success");
   } catch (error) {
     showNotice(`更新失败：${errorText(error)}`, "error");
     appUpdateBusy.value = false;
+    appUpdateProgress.value = null;
   }
 }
 
@@ -966,6 +1014,18 @@ function selectTheme(mode: ThemeMode) {
           <div class="set-copy">
             <b>应用更新</b>
             <span>{{ appUpdateLine }}</span>
+            <div
+              v-if="appUpdateBusy && appUpdateProgress"
+              class="update-progress"
+              role="progressbar"
+              :aria-valuenow="appUpdatePercent"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <div class="update-progress-track">
+                <div class="update-progress-bar" :style="{ width: `${appUpdatePercent}%` }"></div>
+              </div>
+            </div>
           </div>
           <button
             v-if="!appUpdate?.available"
