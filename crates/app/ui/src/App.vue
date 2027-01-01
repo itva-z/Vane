@@ -102,6 +102,14 @@ async function ensureTab(tab: Tab) {
 
 watch(activeTab, (tab) => { void ensureTab(tab); });
 
+watch(
+  () => state.issues.some((item) => item.id === "sysproxy_takeover"),
+  (hijacked, wasHijacked) => {
+    if (hijacked && !wasHijacked) bannerDismissed.value = false;
+    if (!state.issues.length) bannerDismissed.value = false;
+  },
+);
+
 async function bootstrap() {
   try {
     const data = await api.bootstrap();

@@ -14,6 +14,7 @@ pub mod kernel;
 pub mod latency;
 pub mod manager;
 pub mod net_util;
+pub mod port_guard;
 pub mod proc_util;
 mod process_guard;
 pub mod scheduler;

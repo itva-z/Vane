@@ -176,7 +176,8 @@ impl KernelManager {
                 .with_context(|| format!("恢复入站端口 {addr} 不可用"))?;
             drop(probe);
             sup.start().await?;
-            wait_inbound(&sup, addr).await
+            wait_inbound(&sup, addr).await?;
+            crate::port_guard::verify_listener(ports.mixed_in_port, sup.pid()).await
         }
         .await;
         if let Err(error) = result {
@@ -355,6 +356,16 @@ impl KernelManager {
             let started = std::time::Instant::now();
             match wait_inbound(&sup, addr).await {
                 Ok(()) => {
+                    if let Err(error) =
+                        crate::port_guard::verify_listener(ports.mixed_in_port, sup.pid()).await
+                    {
+                        sup.stop().await;
+                        if let Some(host) = &host {
+                            host.stop().await;
+                        }
+                        let _ = tokio::fs::remove_file(&cfg_path).await;
+                        return Err(error);
+                    }
                     timing.listen_ms += started.elapsed().as_millis() as u64;
                     break (cfg_path, args, sup);
                 }
@@ -746,7 +757,7 @@ mod tests {
             if !self.started.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 spawn_socks_stub(self.port).await;
             }
-            Ok(7)
+            Ok(std::process::id())
         }
         async fn stop(&self) {}
         async fn running(&self) -> bool {

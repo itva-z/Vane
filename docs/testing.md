@@ -10,6 +10,8 @@
 | 智能 / 全局 / 直连切换 | 首页或设置中的路由模式 | `smart`（默认）走私有网段与国内直连，其余走 `PROXY`；`global` 全部代理；`direct` 全部直连。切换后立即按新模式转发 |
 | 自动节点故障切换 | 首页「自动选择」 | 启动时探测最多 8 个候选；当前出口连续 3 次探测失败（约 32 秒）才换线；候选耗尽时保持当前出口并慢重试，预算耗尽后低频恢复；换网或唤醒后重置预算；不回退 DIRECT |
 | 系统代理开关 | 连接 / 断开；概览「详情与高级设置 → 系统代理」 | 连接时把 WinINET 代理指到 `127.0.0.1:<端口>`；关闭 `sysproxy.auto` 后连接不再自动接管 |
+| 启动后端口归属 | 连接 | Windows 上 mixed 端口必须由本应用拉起的内核监听，否则连接失败并提示占用进程 |
+| 运行中系统代理被改写 | 连接后其他软件改掉系统代理 | 横幅提示并可一键接管；不自动写回。断开、接管成功或代理恢复指向本应用后提示消失 |
 | TUN / UAC 开关 | 设置中的虚拟网卡 | 首次开启弹出一次 UAC，提权助手托管内核，界面不重启；取消授权时保持原模式并给出可读错误 |
 | 自更新 | 设置页「检查更新」 | 读取 `itva-z/Vane` 最新 release 的 ZIP 与 `.sha256`，校验通过后解压并由独立脚本覆盖安装目录后重启 |
 | 干净退出与系统代理恢复 | 托盘「退出」或进程结束 | 停止订阅任务、内核与调度器；仅当系统代理仍由本应用接管时恢复接管前快照 |
@@ -59,6 +61,8 @@ npm --prefix crates/app/ui ci
 - [ ] `crates/app/tests/lifecycle_lock.rs`：`lifecycle > active_plan > db/health` 在争用下于时限内完成
 - [ ] `crates/app/tests/proxy_settings.rs`：Windows 上接管后恢复系统代理，不留下本应用脏状态
 - [ ] `crates/app/tests/proxy_watch.rs`：DISARM 后不恢复；意外 EOF 才恢复；外部改写代理时跳过；重复接管只保留一个监视进程，启动失败不阻断连接
+- [ ] `cargo test -p vane-core-manager port_guard`：本进程 PID 通过、他进程 PID 报错并带占用者信息、监听表解析边界
+- [ ] `crates/app/tests/sysproxy_watch.rs`：正常接管 → 外部改写提醒 → 接管或断开后消退；未连接 / 未开自动接管 / TUN 不误报
 - [ ] `crates/app/tests/tun_host.rs`：握手 token 不出现在命令行、未认证停滞连接不会堵住后续合法握手、超长握手行被拒绝、未认证并发超限立即拒绝且不堵合法助手、祖先目录下的 `kernels/mihomo.exe` 被拒绝
 - [ ] `crates/app/tests/kernel_path.rs`：内核路径按分量校验，拒绝同名前缀兄弟目录
 - [ ] `crates/app/tests/node_health.rs`：熔断阈值、半开重开、冷却窗口边界（确定性时钟）

@@ -343,6 +343,7 @@ export interface RuntimeSnapshot {
   system_proxy: SystemProxy;
   traffic: TrafficRate;
   traffic_totals: TrafficTotals;
+  sysproxy_alert: CheckItem | null;
 }
 
 /// 入口层探活结果。

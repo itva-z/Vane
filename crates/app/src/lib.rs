@@ -34,6 +34,7 @@ mod smart;
 mod startup_cleanup;
 mod state;
 mod switch;
+mod sysproxy_watch;
 mod ttl_cache;
 mod tun_host;
 mod update_script;
@@ -521,6 +522,7 @@ async fn watch_proxy_state(app: tauri::AppHandle) {
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         let state = app.state::<AppState>();
+        watch_sysproxy_ownership(&state).await;
         let port = state
             .local_proxy_port
             .load(std::sync::atomic::Ordering::SeqCst);
@@ -562,6 +564,33 @@ async fn watch_proxy_state(app: tauri::AppHandle) {
         }
     }
 }
+
+async fn watch_sysproxy_ownership(state: &AppState) {
+    // 启停进行中时跳过本轮，避免和接管写入抢注册表；检查本身不跨锁做 I/O。
+    if state.lifecycle.try_lock().is_err() {
+        return;
+    }
+    let input = crate::doctor::runtime_watch_input(state).await;
+    let previous = if state
+        .sysproxy_hijacked
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        crate::sysproxy_watch::WatchAlert::Hijacked
+    } else {
+        crate::sysproxy_watch::WatchAlert::Clear
+    };
+    let next = crate::sysproxy_watch::transition(previous, input);
+    state.sysproxy_hijacked.store(
+        next == crate::sysproxy_watch::WatchAlert::Hijacked,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    if next == crate::sysproxy_watch::WatchAlert::Hijacked
+        && previous == crate::sysproxy_watch::WatchAlert::Clear
+    {
+        tracing::warn!("系统代理已不再指向本应用，等待用户决定是否重新接管");
+    }
+}
+
 /// DoH 优选后台循环（SM-4）：连接后尽快首探，之后每 6h 刷新；断开后重置，重连立即再探。
 /// 国内 DoH 直连、境外 DoH 经代理探测；主备变化才热加载（只改 DNS，不改出口 IP）。
 async fn watch_doh(app: tauri::AppHandle) {
