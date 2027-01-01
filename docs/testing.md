@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 订阅导入 | 订阅页添加 URL / 粘贴文本；节点页粘贴分享链接或导入本地文件 | 自动识别分享链接、base64、Clash/Clash.Meta YAML、sing-box JSON、SIP008；导入后节点出现在列表，停用订阅后线路立即移出 |
 | 智能 / 全局 / 直连切换 | 首页或设置中的路由模式 | `smart`（默认）走私有网段与国内直连，其余走 `PROXY`；`global` 全部代理；`direct` 全部直连。切换后立即按新模式转发 |
-| 自动节点故障切换 | 首页「自动选择」 | 启动时探测最多 8 个候选；当前出口连续 3 次探测失败（约 32 秒）才换线；候选耗尽时保持当前出口并慢重试，不回退 DIRECT |
+| 自动节点故障切换 | 首页「自动选择」 | 启动时探测最多 8 个候选；当前出口连续 3 次探测失败（约 32 秒）才换线；候选耗尽时保持当前出口并慢重试，预算耗尽后低频恢复；换网或唤醒后重置预算；不回退 DIRECT |
 | 系统代理开关 | 连接 / 断开；概览「详情与高级设置 → 系统代理」 | 连接时把 WinINET 代理指到 `127.0.0.1:<端口>`；关闭 `sysproxy.auto` 后连接不再自动接管 |
 | TUN / UAC 开关 | 设置中的虚拟网卡 | 首次开启弹出一次 UAC，提权助手托管内核，界面不重启；取消授权时保持原模式并给出可读错误 |
 | 自更新 | 设置页「检查更新」 | 读取 `itva-z/Vane` 最新 release 的 ZIP 与 `.sha256`，校验通过后解压并由独立脚本覆盖安装目录后重启 |
@@ -60,7 +60,7 @@ npm --prefix crates/app/ui ci
 - [ ] `crates/app/tests/tun_host.rs`：握手 token 不出现在命令行、未认证停滞连接不会堵住后续合法握手、超长握手行被拒绝、未认证并发超限立即拒绝且不堵合法助手、祖先目录下的 `kernels/mihomo.exe` 被拒绝
 - [ ] `crates/app/tests/kernel_path.rs`：内核路径按分量校验，拒绝同名前缀兄弟目录
 - [ ] `crates/app/tests/node_health.rs`：熔断阈值、半开重开、冷却窗口边界（确定性时钟）
-- [ ] `crates/app/tests/scheduler_sim.rs`：节点抖动不换线、主节点失败切备节点、全灭退化与恢复、冷却窗口内跳过熔断节点
+- [ ] `crates/app/tests/scheduler_sim.rs`：节点抖动不换线、主节点失败切备节点、全灭退化与恢复、冷却窗口内跳过熔断节点、换网/唤醒重置预算、预算耗尽后低频恢复与退避、手动模式与断开不被后台恢复改出口
 - [ ] GitHub Actions `windows-latest` 工作流：前端 typecheck/lint/build、`cargo fmt`、Clippy、geo 数据 SHA-256、`cargo test --workspace`
 - [ ] GitHub Actions `ubuntu-latest`：app 单元测试镜像检查、静态防回退，以及 `cargo check -p vane-core-manager -p vane-sfx`（拦截 `cfg(windows)` / `cfg(unix)` 分叉回归）
 - [ ] GitHub Actions Windows E2E：真实 `vane-sfx` 解压/恢复/拒穿越、Playwright 前端截图、ACL 与 TUN 测试，并上传 Artifact

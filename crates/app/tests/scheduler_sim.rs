@@ -12,7 +12,10 @@ mod node_health;
 mod policy;
 
 use node_health::NodeHealthRegistry;
-use policy::{Decision, Phase, Policy, DEGRADED_RETRY_FAILURES, FAILURES_BEFORE_ACTION};
+use policy::{
+    auto_mode_active, Decision, Phase, Policy, DEGRADED_RECOVERY_MAX_FAILURES,
+    DEGRADED_RETRY_FAILURES, FAILURES_BEFORE_ACTION, MAX_SWITCHES_PER_EPOCH,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -73,6 +76,20 @@ impl Sim {
     }
 
     fn tick(&mut self, probes: &HashMap<String, bool>) -> Decision {
+        self.tick_with_mode(probes, true, false, "auto")
+    }
+
+    fn tick_with_mode(
+        &mut self,
+        probes: &HashMap<String, bool>,
+        connected: bool,
+        direct: bool,
+        mode: &str,
+    ) -> Decision {
+        if !auto_mode_active(connected, direct, mode) {
+            self.policy.reset();
+            return Decision::Healthy;
+        }
         self.now += 10;
         let current_ok = probes.get(&self.current).copied().unwrap_or(false);
         if current_ok {
@@ -203,4 +220,137 @@ fn circuit_open_candidate_is_skipped_until_cooldown_expires() {
     assert!(sim.health.is_open("flaky"), "冷却窗口结束前仍排除");
     sim.clock.advance(Duration::from_millis(1));
     assert!(!sim.health.is_open("flaky"), "冷却窗口边界过后应半开");
+}
+
+fn fail_over_to(sim: &mut Sim, probes_now: &HashMap<String, bool>, expected: &str) {
+    sim.tick(probes_now);
+    sim.tick(probes_now);
+    assert_eq!(sim.tick(probes_now), Decision::Failover);
+    assert_eq!(sim.current, expected);
+    assert_eq!(sim.policy.phase(), Phase::Switching);
+}
+
+fn exhaust_budget(sim: &mut Sim) {
+    let first = probes(&[("primary", false), ("backup", true), ("spare", true)]);
+    fail_over_to(sim, &first, "backup");
+    let second = probes(&[("primary", false), ("backup", false), ("spare", true)]);
+    fail_over_to(sim, &second, "spare");
+    let all_down = probes(&[("primary", false), ("backup", false), ("spare", false)]);
+    sim.tick(&all_down);
+    sim.tick(&all_down);
+    assert_eq!(sim.tick(&all_down), Decision::Degraded);
+    assert_eq!(sim.policy.phase(), Phase::Degraded);
+    assert_eq!(sim.policy.switches(), MAX_SWITCHES_PER_EPOCH);
+    assert_eq!(sim.current, "spare");
+}
+
+#[test]
+fn network_change_resets_spent_budget_and_allows_failover() {
+    let mut sim = Sim::new("primary", &["primary", "backup", "spare"]);
+    exhaust_budget(&mut sim);
+    assert_eq!(sim.switches.len(), MAX_SWITCHES_PER_EPOCH as usize);
+
+    sim.policy.on_network_change();
+    sim.health.clear();
+    assert_eq!(sim.policy.phase(), Phase::Healthy);
+    assert_eq!(sim.policy.switches(), 0);
+
+    let spare_down_backup_up = probes(&[("primary", false), ("backup", true), ("spare", false)]);
+    assert_eq!(sim.tick(&spare_down_backup_up), Decision::Suspect);
+    assert_eq!(sim.tick(&spare_down_backup_up), Decision::Suspect);
+    assert_eq!(sim.tick(&spare_down_backup_up), Decision::Failover);
+    assert_eq!(sim.current, "backup");
+}
+
+#[test]
+fn wake_after_degraded_does_not_skip_failure_debounce() {
+    let mut sim = Sim::new("primary", &["primary", "backup", "spare"]);
+    exhaust_budget(&mut sim);
+    sim.policy.on_network_change();
+    sim.health.clear();
+    let still_down = probes(&[("primary", false), ("backup", true), ("spare", false)]);
+    let switches_before = sim.switches.len();
+    assert_eq!(sim.tick(&still_down), Decision::Suspect);
+    assert_eq!(sim.tick(&still_down), Decision::Suspect);
+    assert_eq!(
+        sim.switches.len(),
+        switches_before,
+        "唤醒后仍须连续失败满阈值才换线"
+    );
+}
+
+#[test]
+fn budget_exhausted_recovery_switches_when_candidate_returns() {
+    let mut sim = Sim::new("primary", &["primary", "backup", "spare"]);
+    exhaust_budget(&mut sim);
+    let all_down = probes(&[("primary", false), ("backup", false), ("spare", false)]);
+
+    for _ in 0..(DEGRADED_RETRY_FAILURES - FAILURES_BEFORE_ACTION - 1) {
+        assert_eq!(sim.tick(&all_down), Decision::Degraded);
+    }
+    // 熔断窗口 30 分钟；先半开，再让 primary 恢复，模拟节点稍后重新可用。
+    sim.clock.advance(Duration::from_secs(30 * 60));
+    let primary_back = probes(&[("primary", true), ("backup", false), ("spare", false)]);
+    assert_eq!(sim.tick(&primary_back), Decision::Failover);
+    assert_eq!(sim.current, "primary", "冷却走满后应恢复到已重新可用的候选");
+    assert_eq!(sim.policy.phase(), Phase::Switching);
+    assert_eq!(sim.tick(&primary_back), Decision::Healthy);
+    assert_eq!(sim.policy.phase(), Phase::Healthy);
+    assert_eq!(sim.policy.switches(), 0);
+}
+
+#[test]
+fn budget_exhausted_recovery_backs_off_after_failure() {
+    let mut sim = Sim::new("primary", &["primary", "backup", "spare"]);
+    exhaust_budget(&mut sim);
+    let all_down = probes(&[("primary", false), ("backup", false), ("spare", false)]);
+
+    for _ in 0..(DEGRADED_RETRY_FAILURES - FAILURES_BEFORE_ACTION - 1) {
+        assert_eq!(sim.tick(&all_down), Decision::Degraded);
+    }
+    assert_eq!(sim.tick(&all_down), Decision::Failover);
+    assert_eq!(sim.policy.phase(), Phase::Degraded);
+    assert_eq!(sim.policy.recovery_shift(), 1);
+
+    for _ in 0..(DEGRADED_RETRY_FAILURES * 2 - 1) {
+        assert_eq!(
+            sim.tick(&all_down),
+            Decision::Degraded,
+            "恢复失败后不得按原来的 3 分钟窗口立刻再试"
+        );
+    }
+    assert_eq!(sim.tick(&all_down), Decision::Failover);
+    assert!(sim.policy.recovery_shift() >= 2);
+    assert!(sim.policy.recovery_shift() < 16, "退避档位应保持有界增长");
+    let _ = DEGRADED_RECOVERY_MAX_FAILURES;
+}
+
+#[test]
+fn manual_mode_and_disconnect_ignore_background_recovery() {
+    let mut sim = Sim::new("primary", &["primary", "backup", "spare"]);
+    exhaust_budget(&mut sim);
+    let recovered = probes(&[("primary", true), ("backup", true), ("spare", true)]);
+    let switches_before = sim.switches.len();
+
+    for _ in 0..DEGRADED_RETRY_FAILURES {
+        sim.tick_with_mode(&recovered, true, false, "manual");
+    }
+    assert_eq!(sim.policy.phase(), Phase::Idle, "手动模式必须丢掉恢复状态");
+    assert_eq!(sim.current, "spare", "手动模式不得改出口");
+    assert_eq!(sim.switches.len(), switches_before);
+
+    sim.policy.reset();
+    sim.current = "primary".into();
+    sim.switches.clear();
+    sim.health.clear();
+    exhaust_budget(&mut sim);
+    for _ in 0..DEGRADED_RETRY_FAILURES {
+        sim.tick_with_mode(&recovered, false, false, "auto");
+    }
+    assert_eq!(
+        sim.policy.phase(),
+        Phase::Idle,
+        "用户断开后后台恢复必须停止"
+    );
+    assert_eq!(sim.current, "spare");
 }
