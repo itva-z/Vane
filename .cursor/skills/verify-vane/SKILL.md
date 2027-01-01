@@ -65,7 +65,7 @@ Linux 上需覆盖工具链：`RUSTUP_TOOLCHAIN=1.99.1`。
 
 ## CI
 
-- `.github/workflows/ci.yml`：`windows-latest` 全部门禁；`ubuntu-latest` 上 `cargo check -p vane-core-manager -p vane-sfx`。
+- `.github/workflows/ci.yml`：`windows-latest` 全部门禁；`ubuntu-latest` 上跑 app 单元测试镜像检查、静态防回退，以及 `cargo check -p vane-core-manager -p vane-sfx`。
 - `.github/workflows/e2e-windows.yml`：Windows SFX/Playwright/ACL+TUN，并上传 Artifact；Ubuntu Bombadil 探索。
 
 ## 什么算实跑证据

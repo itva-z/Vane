@@ -29,7 +29,7 @@ cargo build --release -p vane-app --features custom-protocol
 
 提交前执行 `bash scripts/check.sh`：前端 typecheck/lint、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace`、app 库编译检查。工具链版本由 `rust-toolchain.toml` 固定，CI 读取同一文件。
 
-`crates/app/Cargo.toml` 的 `[lib] test = false` 使 app 单元测试不参与 `cargo test`（Windows 上该测试二进制加载 WebView2 会失败）。纯逻辑模块用 `tests/<module>.rs` 镜像参与运行，`scripts/check.sh` 会扫描 `crates/app/src/` 及其子目录：
+`crates/app/Cargo.toml` 的 `[lib] test = false` 使 app 单元测试不参与 `cargo test`（Windows 上该测试二进制加载 WebView2 会失败）。纯逻辑模块用 `tests/<module>.rs` 镜像参与运行，`scripts/check-app-test-mirrors.sh` 会扫描 `crates/app/src/` 及其子目录中的 `mod tests`、`#[test]` 与 `#[tokio::test]`：
 
 ```rust
 // crates/app/tests/runtime_files.rs

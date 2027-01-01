@@ -170,6 +170,7 @@ jobs:
 
       - name: 静态防回退门禁
         run: |
+          bash scripts/check-app-test-mirrors.sh
           bash scripts/check-static.sh
           bash scripts/check-static.sh --self-test
           bash scripts/check-tauri-patch.sh
