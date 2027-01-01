@@ -26,7 +26,7 @@ bash scripts/check.sh
 
 1. 校验 `crates/app/src/*.rs` 中带 `mod tests` 的模块都有 `crates/app/tests/<module>.rs` 镜像
 2. 前端 `typecheck` 与 `lint`（缺少 `crates/app/ui/node_modules` 时直接失败，不再静默跳过）
-3. 静态防回退：生产代码不得绕过 `write_protected_config` / `write_owner_only` 直接写 `*-current.json`；未认证网络流不得使用无界 `read_line()`
+3. 静态防回退与自测：生产代码不得绕过 `write_protected_config` / `write_owner_only` 直接写 `*-current.json`；未认证网络流不得使用无界 `read_line()`；注入违规样本必须失败。同时核对 `docs/tauri-patch.md` 与 `patch/` 目录一致
 4. 错误码与 `error.rs` 的 `CODE_TABLE` 一致性
 5. `cargo fmt --all -- --check`
 6. `cargo clippy --workspace --all-targets -- -D warnings`
@@ -52,6 +52,11 @@ npm --prefix crates/app/ui ci
 - [ ] `cargo test -p vane-sfx`：路径穿越拒绝（含嵌套 `..`、绝对/根路径；Windows 上还有盘符与 `\\?\` 路径）、完整解压、中断后再次启动能恢复
 - [ ] `cargo test -p vane-core-manager file_acl`：运行期配置 ACL 收紧后所有者仍可改写；Windows 上校验保护 DACL（当前用户 + SYSTEM + Administrators，无 Everyone/Users）
 - [ ] `cargo test -p vane-core-manager restore_reapplies_config_acl`：配置回滚写回后仍保持收紧后的权限/ACL
+- [ ] `cargo test -p vane-core-manager restore_failure_cleans_config_and_leaves_kernel_stopped`：恢复失败清理明文配置且不留运行实例
+- [ ] `cargo test -p vane-core-manager concurrent_snapshot_and_stop_do_not_deadlock`：快照与停止并发不死锁
+- [ ] `crates/app/tests/session.rs`：失败路径释放 `lifecycle` / `active_plan`，并清理本应用接管的系统代理
+- [ ] `crates/app/tests/lifecycle_lock.rs`：`lifecycle > active_plan > db/health` 在争用下于时限内完成
+- [ ] `crates/app/tests/proxy_settings.rs`：Windows 上接管后恢复系统代理，不留下本应用脏状态
 - [ ] `crates/app/tests/tun_host.rs`：握手 token 不出现在命令行、未认证停滞连接不会堵住后续合法握手、超长握手行被拒绝、未认证并发超限立即拒绝且不堵合法助手、祖先目录下的 `kernels/mihomo.exe` 被拒绝
 - [ ] `crates/app/tests/kernel_path.rs`：内核路径按分量校验，拒绝同名前缀兄弟目录
 - [ ] `crates/app/tests/node_health.rs`：熔断阈值、半开重开、冷却窗口边界（确定性时钟）

@@ -88,6 +88,8 @@ WebRTC 不修改浏览器策略或注册表。TUN 模式下可对 STUN/TURN UDP 
 
 `scripts/package.ps1` 完成前端构建、Release 编译、组装、ZIP 与 SHA-256。目标机器需要 WebView2 Runtime；`kernels/` 至少含 `mihomo.exe`，TUN 还需 `wintun.dll`。
 
+vendored `patch/tauri-build` 与 `patch/tauri-utils` 的差异清单见 [tauri-patch.md](tauri-patch.md)。这些补丁仍被构建使用，清单与目录不一致时 `scripts/check-tauri-patch.sh` 失败。
+
 ## 明确不支持
 
 - Linux、macOS 或移动端运行。

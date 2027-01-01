@@ -11,6 +11,7 @@
 # 另含静态防回退：manager.rs 生产代码禁止绕过 write_protected_config 的写盘调用，
 # 禁止生产代码绕过 write_protected_config 写 *-current.json，
 # 禁止未认证网络流使用无界 read_line()。
+# 静态门禁自测会注入违规样本；Tauri 补丁清单必须与 patch/ 目录一致。
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -44,6 +45,8 @@ fi
 ( cd crates/app/ui && npm run --silent lint )
 
 bash scripts/check-static.sh
+bash scripts/check-static.sh --self-test
+bash scripts/check-tauri-patch.sh
 
 echo "==> 错误码一致性（用到的 code 必须在 error.rs 的 CODE_TABLE 里登记）"
 python3 - <<'PYCODE'

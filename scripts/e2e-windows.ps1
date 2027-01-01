@@ -282,11 +282,21 @@ Invoke-Logged 'acl-and-tun-gates' {
     }
     Invoke-CargoTest 'file_acl' @('test','-p','vane-core-manager','file_acl','--','--nocapture')
     Invoke-CargoTest 'restore_reapplies_config_acl' @('test','-p','vane-core-manager','restore_reapplies_config_acl','--','--nocapture')
+    Invoke-CargoTest 'restore_failure_cleans_config_and_leaves_kernel_stopped' @('test','-p','vane-core-manager','restore_failure_cleans_config_and_leaves_kernel_stopped','--','--nocapture')
+    Invoke-CargoTest 'concurrent_snapshot_and_stop_do_not_deadlock' @('test','-p','vane-core-manager','concurrent_snapshot_and_stop_do_not_deadlock','--','--nocapture')
     Invoke-CargoTest 'tun_host' @('test','-p','vane-app','--test','tun_host','--','--nocapture')
+    Invoke-CargoTest 'session' @('test','-p','vane-app','--test','session','--','--nocapture')
+    Invoke-CargoTest 'lifecycle_lock' @('test','-p','vane-app','--test','lifecycle_lock','--','--nocapture')
+    Invoke-CargoTest 'proxy_settings' @('test','-p','vane-app','--test','proxy_settings','--','--nocapture')
     $report = ($chunks -join "`n")
     Set-Content -LiteralPath $aclLog -Value $report -Encoding utf8
     if ($report -notmatch 'write_owner_only_creates_restricted_file') { throw 'ACL 报告缺少 write_owner_only_creates_restricted_file' }
     if ($report -notmatch 'restore_reapplies_config_acl') { throw 'ACL 报告缺少 restore_reapplies_config_acl' }
+    if ($report -notmatch 'restore_failure_cleans_config_and_leaves_kernel_stopped') { throw '生命周期报告缺少 restore_failure_cleans_config_and_leaves_kernel_stopped' }
+    if ($report -notmatch 'concurrent_snapshot_and_stop_do_not_deadlock') { throw '生命周期报告缺少 concurrent_snapshot_and_stop_do_not_deadlock' }
+    if ($report -notmatch 'failed_replace_then_stop_releases_locks_and_clears_owned_proxy') { throw '会话报告缺少失败路径锁释放用例' }
+    if ($report -notmatch 'documented_lock_order_completes_under_contention') { throw '锁顺序报告缺少 documented_lock_order_completes_under_contention' }
+    if ($report -notmatch 'windows_enable_then_restore_returns_to_previous_system_proxy') { throw '系统代理报告缺少 Windows 恢复往返用例' }
     if ($report -notmatch 'token_file_') { throw 'TUN 报告缺少 token_file 用例' }
 }
 

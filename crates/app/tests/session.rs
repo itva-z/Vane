@@ -1356,3 +1356,80 @@ async fn active_plan_snapshot_is_short_lived_and_a_reader_can_reenter_lifecycle(
     drop(stop);
     rig.finish().await;
 }
+
+#[tokio::test]
+async fn failed_replace_then_stop_releases_locks_and_clears_owned_proxy() {
+    let rig = Rig::new(vec![], vec![]).await;
+    {
+        let mut km = rig.state.km.inner.lock().unwrap();
+        km.start_error = true;
+        km.restore_error = true;
+    }
+    let error = bounded(rig.replace()).await.unwrap_err();
+    assert!(error.contains("fixture new start failure"), "{error}");
+    assert!(error.contains("恢复原运行配置失败"), "{error}");
+    rig.assert_stopped().await;
+    rig.assert_proxy_cleared();
+    assert!(
+        rig.state.lifecycle.try_lock().is_ok(),
+        "failed replace must release lifecycle"
+    );
+    assert!(
+        rig.state.active_plan.try_lock().is_ok(),
+        "failed replace must release active_plan"
+    );
+    bounded(session::stop(&rig.state)).await.unwrap();
+    rig.assert_stopped().await;
+    rig.assert_proxy_cleared();
+    assert!(rig.state.lifecycle.try_lock().is_ok());
+    rig.finish().await;
+}
+
+#[tokio::test]
+async fn documented_lock_order_survives_failed_apply_and_concurrent_stop() {
+    let rig = Rig::new(confirm_old(), vec![]).await;
+    let start_gate = Arc::new(Notify::new());
+    {
+        let mut km = rig.state.km.inner.lock().unwrap();
+        km.start_gate = Some(start_gate.clone());
+        km.start_error = true;
+    }
+    rig.prepare_apply();
+    let mut apply = Box::pin(session::apply(
+        &rig.state,
+        true,
+        RoutingMode::Global,
+        service::NodePick::default(),
+    ));
+    assert_pending(apply.as_mut()).await;
+    assert!(
+        rig.state.lifecycle.try_lock().is_err(),
+        "apply must hold lifecycle while kernel start is pending"
+    );
+    // Documented order is lifecycle > active_plan > db/health. Readers may take the
+    // inner locks only after dropping them quickly; they must not wait on lifecycle.
+    {
+        let plan = bounded(rig.state.active_plan.lock()).await;
+        assert_eq!(plan.as_ref(), Some(&rig.previous));
+    }
+    {
+        let _health = rig.state.health.address.lock().unwrap();
+    }
+    let mut stop = Box::pin(session::stop(&rig.state));
+    assert_pending(stop.as_mut()).await;
+    start_gate.notify_one();
+    let error = bounded(apply.as_mut()).await.unwrap_err();
+    assert_eq!(error.code, "PROXY_START_FAILED");
+    assert!(
+        error.message.contains("已恢复原运行配置"),
+        "{}",
+        error.message
+    );
+    bounded(stop.as_mut()).await.unwrap();
+    rig.assert_stopped().await;
+    rig.assert_proxy_cleared();
+    assert!(rig.state.lifecycle.try_lock().is_ok());
+    drop(apply);
+    drop(stop);
+    rig.finish().await;
+}

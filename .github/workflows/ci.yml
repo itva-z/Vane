@@ -169,7 +169,10 @@ jobs:
           echo "源码已展开到 $GITHUB_WORKSPACE"
 
       - name: 静态防回退门禁
-        run: bash scripts/check-static.sh
+        run: |
+          bash scripts/check-static.sh
+          bash scripts/check-static.sh --self-test
+          bash scripts/check-tauri-patch.sh
 
       # rust-toolchain.toml 钉死 windows-gnu；本 job 只做跨平台 cfg 编译拦截，改用同版本 Linux 宿主。
       - name: 安装 Rust（Linux 宿主，版本与 rust-toolchain.toml 对齐）
