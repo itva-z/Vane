@@ -167,7 +167,7 @@ impl KernelManager {
         ));
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], ports.mixed_in_port));
         let result: Result<()> = async {
-            tokio::fs::write(&config_path, &config_bytes)
+            write_protected_config(&config_path, &config_bytes)
                 .await
                 .context("写回内核回滚配置失败")?;
             // 同普通启动一样，避免把其他代理的 SOCKS5 入站误判为恢复成功。
@@ -438,13 +438,14 @@ impl KernelManager {
                 }
             }
         }
-        tokio::fs::write(&path, bytes).await.with_context(|| {
-            format!(
-                "无法写入内核配置 {}（数据目录需可写，可在自检页修复）",
-                path.display()
-            )
-        })?;
-        tighten_config_acl(&path);
+        write_protected_config(&path, bytes)
+            .await
+            .with_context(|| {
+                format!(
+                    "无法写入内核配置 {}（数据目录需可写，可在自检页修复）",
+                    path.display()
+                )
+            })?;
         Ok(path)
     }
 
@@ -560,16 +561,29 @@ fn sync_geo_assets(
     Ok(copied)
 }
 
-/// 配置文件安全边界说明（不做 ACL 收紧）。
+/// 写入运行期明文配置并立刻收紧权限。
 ///
-/// 配置含节点凭据明文，落盘位置优先 `%APPDATA%\Vane\configs`（用户私有目录，
-/// 默认 ACL 仅当前用户 + SYSTEM + Administrators 可访问）。
+/// `write_config` 与 `restore` 都必须走这里：回滚路径如果只 `fs::write`，
+/// 停止阶段删掉的受保护文件会被重建成继承默认 ACL 的明文副本。
+async fn write_protected_config(path: &Path, bytes: &[u8]) -> Result<()> {
+    tokio::fs::write(path, bytes).await?;
+    tighten_config_acl(path);
+    Ok(())
+}
+
+/// 收紧内核配置文件权限：Windows 上写保护 DACL（当前用户 + SYSTEM + Administrators，
+/// 剥离继承），Unix 上改为 `0600`。
 ///
-/// 历史实现曾调用 `icacls /inheritance:r /grant:r Administrators:F SYSTEM:F` 收紧 ACL，
-/// 但会剥掉当前用户权限，导致内核进程读不到配置直接退出（且应用自身无法再写入/修复）。
-/// 该操作不可逆且需管理员才能恢复，故移除；安全边界改由目录位置 + README 说明保证。
-fn tighten_config_acl(_path: &std::path::Path) {
-    // no-op：见上方说明。保留函数签名以便未来换成安全的实现（如创建时指定 DACL）。
+/// 配置含节点凭据明文。历史 `icacls` 实现只授 Administrators/SYSTEM，会剥掉当前
+/// 用户，导致内核读不到配置；这里必须保留当前用户，失败只告警，不阻断启动。
+fn tighten_config_acl(path: &std::path::Path) {
+    if let Err(error) = crate::file_acl::restrict_to_owner(path) {
+        tracing::warn!(
+            target: "manager",
+            "收紧配置文件 ACL 失败: {}: {error}",
+            path.display()
+        );
+    }
 }
 
 /// 清理上次运行残留的内核配置（崩溃/强杀后下次启动兜底）。
@@ -660,6 +674,19 @@ mod tests {
     }
 
     #[test]
+    fn tighten_config_acl_keeps_owner_writable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mihomo-current.json");
+        std::fs::write(&path, b"{\"password\":\"secret\"}").unwrap();
+        super::tighten_config_acl(&path);
+        std::fs::write(&path, b"{\"password\":\"rotated\"}").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\"password\":\"rotated\"}"
+        );
+    }
+
+    #[test]
     fn cleanup_stale_configs_only_removes_kernel_configs() {
         let dir = tempfile::tempdir().unwrap();
         let write = |name: &str| std::fs::write(dir.path().join(name), b"x").unwrap();
@@ -698,5 +725,86 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("未注册"));
+    }
+
+    struct RestoreHost {
+        port: u16,
+        started: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::host::ProcessHost for RestoreHost {
+        async fn start(&self, _bin: &Path, _args: &[String]) -> anyhow::Result<u32> {
+            // restore() 会先探测入站端口空闲，因此 SOCKS 桩只能在宿主 start 之后再听。
+            if !self.started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                spawn_socks_stub(self.port).await;
+            }
+            Ok(7)
+        }
+        async fn stop(&self) {}
+        async fn running(&self) -> bool {
+            true
+        }
+    }
+
+    async fn spawn_socks_stub(port: u16) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let mut buf = [0u8; 3];
+                    if stream.read_exact(&mut buf).await.is_ok() {
+                        let _ = stream.write_all(&[5, 0]).await;
+                    }
+                });
+            }
+        });
+    }
+
+    /// 回滚会先 stop() 删掉旧文件再写回明文；写回后必须重新收紧 ACL。
+    #[tokio::test]
+    async fn restore_reapplies_config_acl() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("mihomo.exe");
+        std::fs::write(&bin, b"stub").unwrap();
+        let config_path = dir.path().join("mihomo-current.json");
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(RestoreHost {
+            port,
+            started: std::sync::atomic::AtomicBool::new(false),
+        });
+        let host_trait: Arc<dyn crate::host::ProcessHost> = host.clone();
+        let mgr = KernelManager::new(db, dir.path().to_path_buf(), Some(host_trait.clone()));
+        let snapshot = KernelSnapshot {
+            kernel_id: "mihomo".into(),
+            config_bytes: br#"{"password":"rollback-secret"}"#.to_vec(),
+            config_path: config_path.clone(),
+            bin_path: bin,
+            args: Vec::new(),
+            ports: PortPlan {
+                mixed_in_port: port,
+                ..PortPlan::default()
+            },
+            host: Some(host_trait),
+        };
+
+        mgr.restore(snapshot).await.expect("回滚应成功写回配置");
+        assert_eq!(
+            std::fs::read(&config_path).unwrap(),
+            br#"{"password":"rollback-secret"}"#
+        );
+        crate::file_acl::assert_restricted(&config_path);
+        mgr.stop().await;
+        assert!(!config_path.exists(), "停止后应删除回滚写回的明文配置");
     }
 }

@@ -8,6 +8,7 @@
 pub mod app_update;
 pub mod capability;
 pub mod doh;
+pub mod file_acl;
 pub mod host;
 pub mod kernel;
 pub mod latency;
@@ -21,6 +22,7 @@ pub mod supervisor;
 pub mod updater;
 
 pub use doh::{DohEndpoints, DohGroup, DohSelector, DohStatus};
+pub use file_acl::restrict_to_owner;
 pub use host::ProcessHost;
 pub use kernel::{KernelDriver, PortPlan};
 pub use latency::tcp_ping;

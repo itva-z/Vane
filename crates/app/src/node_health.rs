@@ -15,6 +15,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
 /// 连续失败多少次后把节点移出候选。
 pub const FAILURE_THRESHOLD: u32 = 3;
 /// 熔断窗口：这段时间内不再把该节点放进候选池。
@@ -41,6 +43,7 @@ pub struct NodeHealthRegistry {
     threshold: u32,
     open_for: Duration,
     stale_after: Duration,
+    clock: Clock,
 }
 
 impl Default for NodeHealthRegistry {
@@ -51,12 +54,27 @@ impl Default for NodeHealthRegistry {
 
 impl NodeHealthRegistry {
     pub fn new(threshold: u32, open_for: Duration, stale_after: Duration) -> Self {
+        Self::with_clock(threshold, open_for, stale_after, Instant::now)
+    }
+
+    /// 注入时钟，供确定性模拟测试推进熔断窗口，而不依赖 `thread::sleep`。
+    pub fn with_clock(
+        threshold: u32,
+        open_for: Duration,
+        stale_after: Duration,
+        clock: impl Fn() -> Instant + Send + Sync + 'static,
+    ) -> Self {
         Self {
             inner: Arc::new(Mutex::new(HashMap::new())),
             threshold: threshold.max(1),
             open_for,
             stale_after,
+            clock: Arc::new(clock),
         }
+    }
+
+    fn now(&self) -> Instant {
+        (self.clock)()
     }
 
     /// 探测成功：彻底清除该节点的失败记忆。
@@ -68,7 +86,7 @@ impl NodeHealthRegistry {
     ///
     /// 返回本次是否**刚刚**打开熔断——调用方据此记一条日志，不必每轮刷屏。
     pub fn record_failure(&self, fingerprint: &str) -> bool {
-        let now = Instant::now();
+        let now = self.now();
         let mut map = self.lock();
         prune(&mut map, now, self.stale_after);
         let entry = map.entry(fingerprint.to_owned()).or_insert(Entry {
@@ -88,7 +106,7 @@ impl NodeHealthRegistry {
 
     /// 该节点当前是否在熔断窗口内。
     pub fn is_open(&self, fingerprint: &str) -> bool {
-        let now = Instant::now();
+        let now = self.now();
         let mut map = self.lock();
         prune(&mut map, now, self.stale_after);
         map.get(fingerprint)
@@ -98,7 +116,7 @@ impl NodeHealthRegistry {
 
     /// 当前处于熔断窗口内的指纹集合（候选排除用）。
     pub fn open_fingerprints(&self) -> HashSet<String> {
-        let now = Instant::now();
+        let now = self.now();
         let mut map = self.lock();
         prune(&mut map, now, self.stale_after);
         map.iter()

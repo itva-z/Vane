@@ -213,20 +213,69 @@ mod tests {
         assert_ne!(content_tag(&a), content_tag(b"another package"));
     }
 
-    #[test]
-    fn rejects_traversal_entries() {
+    fn zip_with_entry(name: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
         {
             let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
             writer
-                .start_file("../escape.txt", SimpleFileOptions::default())
+                .start_file(name, SimpleFileOptions::default())
                 .unwrap();
             writer.write_all(b"x").unwrap();
             writer.finish().unwrap();
         }
-        let dir = tempfile::tempdir().unwrap();
-        assert!(extract(&bytes, dir.path()).is_err());
-        assert!(ensure_extracted(&bytes, dir.path()).is_err());
+        bytes
+    }
+
+    fn assert_rejects_entry(name: &str) {
+        let bytes = zip_with_entry(name);
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("extract");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(
+            extract(&bytes, &dest).is_err(),
+            "应拒绝路径穿越条目: {name}"
+        );
+        assert!(
+            ensure_extracted(&bytes, &dest).is_err(),
+            "ensure_extracted 应拒绝: {name}"
+        );
+        assert!(
+            !root.path().join("escape.txt").exists(),
+            "穿越文件不得落到目标目录之外: {name}"
+        );
+        assert!(
+            !dest.join("escape.txt").exists(),
+            "被拒绝的条目不得写入目标目录: {name}"
+        );
+    }
+
+    #[test]
+    fn rejects_traversal_entries() {
+        assert_rejects_entry("../escape.txt");
+    }
+
+    #[test]
+    fn rejects_nested_parent_dir_traversal() {
+        assert_rejects_entry("foo/../../escape.txt");
+        assert_rejects_entry("nested/../../../../escape.txt");
+        assert_rejects_entry("foo/../../../escape.txt");
+    }
+
+    #[test]
+    fn rejects_absolute_and_root_paths() {
+        assert_rejects_entry("/tmp/escape.txt");
+        assert_rejects_entry("/escape.txt");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_drive_and_root_paths() {
+        assert_rejects_entry(r"C:\Windows\Temp\escape.txt");
+        assert_rejects_entry("C:/Windows/Temp/escape.txt");
+        assert_rejects_entry(r"\Windows\escape.txt");
+        assert_rejects_entry(r"\\?\C:\escape.txt");
+        assert_rejects_entry(r"foo\..\..\escape.txt");
+        assert_rejects_entry(r"..\escape.txt");
     }
 
     #[test]
