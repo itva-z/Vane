@@ -307,9 +307,13 @@ mod tests {
 
         let sddl = windows_acl::file_dacl_sddl(&path).expect("应能读取受保护 DACL");
         let user = windows_acl::current_user_sid_string().unwrap();
+        // GitHub `windows-latest` 默认以本地 Administrator 运行，SDDL 会把该 SID
+        // 写成别名 `LA`，而不是完整的 `S-1-5-21-…-500`。
+        let grants_current_user = sddl.contains(&user)
+            || (user.ends_with("-500") && (sddl.contains(";;;LA)") || sddl.contains(";LA)")));
         assert!(
-            sddl.contains(&user),
-            "DACL 必须保留当前用户，否则内核读不到配置: {sddl}"
+            grants_current_user,
+            "DACL 必须保留当前用户，否则内核读不到配置: user={user} sddl={sddl}"
         );
         assert!(
             sddl.contains(";;;SY)") || sddl.contains(";SY)") || sddl.contains("S-1-5-18"),
