@@ -26,11 +26,12 @@ bash scripts/check.sh
 
 1. 校验 `crates/app/src/*.rs` 中带 `mod tests` 的模块都有 `crates/app/tests/<module>.rs` 镜像
 2. 前端 `typecheck` 与 `lint`（缺少 `crates/app/ui/node_modules` 时直接失败，不再静默跳过）
-3. 错误码与 `error.rs` 的 `CODE_TABLE` 一致性
-4. `cargo fmt --all -- --check`
-5. `cargo clippy --workspace --all-targets -- -D warnings`
-6. `cargo test --workspace`
-7. `cargo test -p vane-app --lib --no-run`（app 库编译门禁）
+3. 静态防回退：生产代码不得绕过 `write_protected_config` / `write_owner_only` 直接写 `*-current.json`；未认证网络流不得使用无界 `read_line()`
+4. 错误码与 `error.rs` 的 `CODE_TABLE` 一致性
+5. `cargo fmt --all -- --check`
+6. `cargo clippy --workspace --all-targets -- -D warnings`
+7. `cargo test --workspace`
+8. `cargo test -p vane-app --lib --no-run`（app 库编译门禁）
 
 首次运行前安装前端依赖：
 
@@ -56,8 +57,19 @@ npm --prefix crates/app/ui ci
 - [ ] `crates/app/tests/node_health.rs`：熔断阈值、半开重开、冷却窗口边界（确定性时钟）
 - [ ] `crates/app/tests/scheduler_sim.rs`：节点抖动不换线、主节点失败切备节点、全灭退化与恢复、冷却窗口内跳过熔断节点
 - [ ] GitHub Actions `windows-latest` 工作流：前端 typecheck/lint/build、`cargo fmt`、Clippy、geo 数据 SHA-256、`cargo test --workspace`
+- [ ] GitHub Actions `ubuntu-latest`：`cargo check -p vane-core-manager -p vane-sfx`（拦截 `cfg(windows)` / `cfg(unix)` 分叉回归）
+- [ ] GitHub Actions Windows E2E：真实 `vane-sfx` 解压/恢复/拒穿越、Playwright 前端截图、ACL 与 TUN 测试，并上传 Artifact
+- [ ] GitHub Actions Ubuntu Bombadil：对前端 preview 做短时探索（官方二进制不支持 Windows）
 
-本仓库的 GNU 工具链目标是 `x86_64-pc-windows-gnu`。Linux 开发机可以跑部分 crate 测试，但不能替代 Windows CI 与真机验收。
+Windows 实机 E2E：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
+```
+
+产物默认写到 `artifacts/e2e-windows/`（日志、`summary.txt`、`screenshots/*.png`、`acl-tun-report.log`）。
+
+本仓库的 GNU 工具链目标是 `x86_64-pc-windows-gnu`。Linux 开发机可以跑部分 crate 测试，但不能替代 Windows CI 与真机验收。项目级自验证步骤见 `.cursor/skills/verify-vane/SKILL.md`。
 
 ## Windows 真机验收清单
 

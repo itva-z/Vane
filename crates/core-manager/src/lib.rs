@@ -22,7 +22,7 @@ pub mod supervisor;
 pub mod updater;
 
 pub use doh::{DohEndpoints, DohGroup, DohSelector, DohStatus};
-pub use file_acl::restrict_to_owner;
+pub use file_acl::{restrict_to_owner, write_owner_only};
 pub use host::ProcessHost;
 pub use kernel::{KernelDriver, PortPlan};
 pub use latency::tcp_ping;

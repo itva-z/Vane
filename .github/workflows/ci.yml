@@ -131,3 +131,53 @@ jobs:
 
       - name: app 单元测试编译门禁
         run: cargo test -p vane-app --lib --no-run
+
+  linux-cfg-check:
+    name: linux cargo check (cfg windows/unix)
+    runs-on: ubuntu-latest
+    env:
+      VANE_GEN_DIR: ${{ github.workspace }}/target/gen-schemas
+      VANE_SKIP_UI_BUILD: "1"
+      # 覆盖 rust-toolchain.toml 的 windows-gnu 宿主，否则 ubuntu runner 无法编译。
+      RUSTUP_TOOLCHAIN: "1.99.1"
+    steps:
+      - name: 下载源码归档
+        shell: bash
+        env:
+          ARCHIVE_URL: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/vane-source.zip"
+          extract="$RUNNER_TEMP/vane-source"
+          curl -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 600 -sS -o "$archive" "$ARCHIVE_URL"
+          rm -rf "$extract"
+          mkdir -p "$extract"
+          python3 - <<'PY'
+          import os, zipfile
+          archive = os.environ["RUNNER_TEMP"] + "/vane-source.zip"
+          extract = os.environ["RUNNER_TEMP"] + "/vane-source"
+          with zipfile.ZipFile(archive) as zf:
+              zf.extractall(extract)
+          PY
+          source_dir=$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -1)
+          if [ -z "$source_dir" ]; then
+            echo "源码归档为空" >&2
+            exit 1
+          fi
+          shopt -s dotglob
+          mv "$source_dir"/* "$GITHUB_WORKSPACE"/
+          echo "源码已展开到 $GITHUB_WORKSPACE"
+
+      # rust-toolchain.toml 钉死 windows-gnu；本 job 只做跨平台 cfg 编译拦截，改用同版本 Linux 宿主。
+      - name: 安装 Rust（Linux 宿主，版本与 rust-toolchain.toml 对齐）
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo check（拦截 cfg(windows)/cfg(unix) 分叉回归）
+        run: cargo check -p vane-core-manager -p vane-sfx
+        env:
+          RUSTUP_TOOLCHAIN: "1.99.1"

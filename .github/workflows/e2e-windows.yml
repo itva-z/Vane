@@ -1,0 +1,176 @@
+name: Windows E2E
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  VANE_GEN_DIR: ${{ github.workspace }}\target\gen-schemas
+  VANE_SKIP_UI_BUILD: "1"
+  CC_x86_64_pc_windows_gnu: gcc
+  AR_x86_64_pc_windows_gnu: ar
+
+jobs:
+  e2e-windows:
+    name: windows-latest sfx + playwright + acl/tun
+    runs-on: windows-latest
+    steps:
+      - name: 下载源码归档
+        shell: pwsh
+        env:
+          ARCHIVE_URL: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "vane-source.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "vane-source"
+          curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 600 -sS -o $archive $env:ARCHIVE_URL
+          if ($LASTEXITCODE -ne 0) { throw "下载源码归档失败" }
+          if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $source = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
+          if (-not $source) { throw "源码归档为空" }
+          Get-ChildItem -LiteralPath $source.FullName -Force | Move-Item -Destination $env:GITHUB_WORKSPACE -Force
+          Write-Host "源码已展开到 $env:GITHUB_WORKSPACE"
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            crates/app/ui/package-lock.json
+            scripts/e2e/package-lock.json
+
+      - name: 安装 MinGW（GNU 工具链链接与 C 依赖需要）
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+          path-type: inherit
+
+      - name: 读取固定工具链
+        id: toolchain
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml | head -1)
+          if [ -z "$channel" ]; then
+            echo "rust-toolchain.toml 缺少 channel" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "使用工具链：$channel"
+
+      - name: 安装 Rust（版本取自 rust-toolchain.toml）
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: 前端依赖与构建
+        run: |
+          npm --prefix crates/app/ui ci
+          npm --prefix crates/app/ui run build
+
+      - name: 运行 Windows E2E
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1 -ArtifactDir artifacts/e2e-windows
+
+      - name: 上传 E2E Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-windows-${{ github.sha }}
+          path: artifacts/e2e-windows
+          if-no-files-found: error
+
+  bombadil-ui:
+    name: ubuntu-latest bombadil ui exploration
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载源码归档
+        shell: bash
+        env:
+          ARCHIVE_URL: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/vane-source.zip"
+          extract="$RUNNER_TEMP/vane-source"
+          curl -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 600 -sS -o "$archive" "$ARCHIVE_URL"
+          rm -rf "$extract"
+          mkdir -p "$extract"
+          python3 - "$archive" "$extract" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              zf.extractall(sys.argv[2])
+          PY
+          source_dir=$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -1)
+          if [ -z "$source_dir" ]; then
+            echo "源码归档为空" >&2
+            exit 1
+          fi
+          shopt -s dotglob
+          mv "$source_dir"/* "$GITHUB_WORKSPACE"/
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: crates/app/ui/package-lock.json
+
+      - name: 构建前端预览产物
+        run: |
+          npm --prefix crates/app/ui ci
+          npm --prefix crates/app/ui run build
+
+      - name: 安装 Bombadil
+        run: |
+          mkdir -p artifacts/bombadil
+          curl -L --fail --retry 3 -o artifacts/bombadil/bombadil https://github.com/antithesishq/bombadil/releases/download/v0.9.0/bombadil-x86_64-linux
+          chmod +x artifacts/bombadil/bombadil
+          artifacts/bombadil/bombadil --version | tee artifacts/bombadil/version.txt
+
+      - name: 启动带 Tauri mock 的前端预览
+        run: |
+          node scripts/e2e/serve-preview.mjs > artifacts/bombadil/preview.log 2>&1 &
+          echo $! > artifacts/bombadil/preview.pid
+          for i in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null; then
+              echo "preview ready"
+              exit 0
+            fi
+            sleep 0.2
+          done
+          echo "preview 未就绪" >&2
+          cat artifacts/bombadil/preview.log >&2
+          exit 1
+
+      - name: Bombadil 探索 20 秒
+        run: |
+          set +e
+          artifacts/bombadil/bombadil browser test \
+            --headless \
+            --no-sandbox \
+            --time-limit 20s \
+            --exit-on-violation \
+            --output-path artifacts/bombadil/trace.bin \
+            --output-path-overwrite \
+            http://127.0.0.1:4173/ \
+            > artifacts/bombadil/bombadil.log 2>&1
+          code=$?
+          echo "bombadil exit=$code" | tee -a artifacts/bombadil/bombadil.log
+          if [ -f artifacts/bombadil/preview.pid ]; then
+            kill "$(cat artifacts/bombadil/preview.pid)" || true
+          fi
+          exit $code
+
+      - name: 上传 Bombadil Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bombadil-ui-${{ github.sha }}
+          path: artifacts/bombadil
+          if-no-files-found: error

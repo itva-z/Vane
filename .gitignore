@@ -23,3 +23,5 @@ VANE_PRESET_FILE
 .tmp-*/
 # DPAPI / 凭据往返测试等临时目录（注意与上面的 .tmp-* 前缀不同）
 .tmp/
+# E2E / Bombadil 本地产物
+artifacts/

@@ -14,6 +14,45 @@ pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
     restrict_to_owner_impl(path)
 }
 
+/// 独占创建空文件 → 收紧单用户 ACL → 写入内容。任一步失败都删除该文件。
+///
+/// 先落盘明文再收紧会留下其他用户可读窗口；这里保证秘密字节只出现在已收紧的文件里。
+/// 若目标已存在则先删除再独占创建，避免沿用旧 ACL 或半写入内容。
+pub fn write_owner_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+
+    let result = (|| {
+        create_empty_exclusive(path)?;
+        restrict_to_owner(path)?;
+        std::fs::write(path, bytes)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    result
+}
+
+fn create_empty_exclusive(path: &Path) -> io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map(|_| ())
+}
+
 #[cfg(unix)]
 fn restrict_to_owner_impl(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -370,5 +409,27 @@ mod tests {
         windows_acl::assert_protected_owner_system_admin(&path);
         std::fs::write(&path, b"rewritten").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"rewritten");
+    }
+
+    #[test]
+    fn write_owner_only_creates_restricted_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mihomo-current.json");
+        write_owner_only(&path, b"{\"password\":\"secret\"}").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"password\":\"secret\"}");
+        assert_restricted(&path);
+        write_owner_only(&path, b"{\"password\":\"rotated\"}").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"password\":\"rotated\"}");
+        assert_restricted(&path);
+    }
+
+    #[test]
+    fn write_owner_only_cleans_up_when_parent_is_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"x").unwrap();
+        let path = blocker.join("secret.json");
+        assert!(write_owner_only(&path, b"secret").is_err());
+        assert!(!path.exists());
     }
 }

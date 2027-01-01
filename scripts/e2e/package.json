@@ -1,0 +1,8 @@
+{
+  "name": "vane-e2e",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.57.0"
+  }
+}

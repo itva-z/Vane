@@ -527,13 +527,9 @@ fn quote_arg(value: &str) -> String {
 fn write_token_file(token: &str) -> Result<PathBuf, String> {
     let path =
         std::env::temp_dir().join(format!("vane-tun-{}-{}.token", std::process::id(), nonce()));
-    std::fs::write(&path, token.as_bytes()).map_err(|e| format!("写入提权口令文件失败: {e}"))?;
-    restrict_token_file(&path)?;
+    vane_core_manager::write_owner_only(&path, token.as_bytes())
+        .map_err(|e| format!("写入提权口令文件失败: {e}"))?;
     Ok(path)
-}
-
-fn restrict_token_file(path: &Path) -> Result<(), String> {
-    vane_core_manager::restrict_to_owner(path).map_err(|e| format!("限制提权口令文件权限失败: {e}"))
 }
 
 fn read_token_file(path: &Path) -> Result<String, String> {

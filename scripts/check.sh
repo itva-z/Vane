@@ -8,6 +8,8 @@
 # 依赖会 STATUS_ENTRYPOINT_NOT_FOUND），所以 app 的单元测试默认不参与 `cargo test`。
 # 纯逻辑模块通过 tests/*.rs 的 `#[path]` 镜像参与运行，其余至少做一次编译检查，
 # 避免再次出现「测试代码悄悄腐烂、连编译都过不了还没人发现」。
+# 另含静态防回退：禁止生产代码绕过 write_protected_config 写 *-current.json，
+# 禁止未认证网络流使用无界 read_line()。
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -39,6 +41,78 @@ if [ ! -d crates/app/ui/node_modules ]; then
 fi
 ( cd crates/app/ui && npm run --silent typecheck )
 ( cd crates/app/ui && npm run --silent lint )
+
+echo "==> 静态防回退：禁止绕过 write_protected_config 写 *-current.json；禁止未认证流无界 read_line()"
+python3 - <<'PYCODE'
+import pathlib, re, sys
+
+ROOT = pathlib.Path(".")
+WRITE_RE = re.compile(
+    r"(?:std::fs::write|tokio::fs::write|fs::write|File::create)\s*\("
+)
+READ_LINE_RE = re.compile(r"\.read_line\s*\(")
+TAKE_RE = re.compile(r"\.take\s*\(")
+
+def strip_cfg_test(text: str) -> str:
+    out = []
+    i = 0
+    lines = text.splitlines(keepends=True)
+    while i < len(lines):
+        if lines[i].lstrip().startswith("#[cfg(test)]"):
+            # 跳过随后的 mod tests { ... } 或单个测试函数块。
+            i += 1
+            while i < len(lines) and (lines[i].strip() == "" or lines[i].lstrip().startswith("#[")):
+                i += 1
+            if i >= len(lines):
+                break
+            if "{" not in lines[i]:
+                i += 1
+                continue
+            depth = 0
+            started = False
+            while i < len(lines):
+                depth += lines[i].count("{") - lines[i].count("}")
+                started = True
+                i += 1
+                if started and depth <= 0:
+                    break
+            continue
+        out.append(lines[i])
+        i += 1
+    return "".join(out)
+
+violations = []
+for path in sorted(ROOT.glob("crates/**/*.rs")):
+    rel = path.as_posix()
+    if "/tests/" in rel or rel.endswith("/tests.rs"):
+        continue
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    prod = strip_cfg_test(raw)
+    prod_lines = prod.splitlines()
+
+    if "current.json" in prod:
+        for idx, line in enumerate(prod_lines, 1):
+            if "current.json" not in line:
+                continue
+            window = "\n".join(prod_lines[max(0, idx - 4) : idx + 3])
+            if WRITE_RE.search(window) and "write_protected_config" not in window and "write_owner_only" not in window:
+                violations.append(f"{rel}:{idx}: 生产代码直接写 *-current.json，必须走 write_protected_config/write_owner_only")
+
+    for idx, line in enumerate(prod_lines, 1):
+        stripped = line.split("//", 1)[0]
+        if not READ_LINE_RE.search(stripped):
+            continue
+        window = "\n".join(prod_lines[max(0, idx - 6) : idx])
+        if not TAKE_RE.search(window) and not TAKE_RE.search(stripped):
+            violations.append(f"{rel}:{idx}: 未认证/网络读取使用无界 read_line()，必须先 take(上限)")
+
+if violations:
+    print("  静态防回退失败：", file=sys.stderr)
+    for item in violations:
+        print(f"    {item}", file=sys.stderr)
+    sys.exit(1)
+print("  未发现绕过受保护写入或无界 read_line()")
+PYCODE
 
 echo "==> 错误码一致性（用到的 code 必须在 error.rs 的 CODE_TABLE 里登记）"
 python3 - <<'PYCODE'
