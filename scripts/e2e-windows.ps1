@@ -96,6 +96,7 @@ function Invoke-Sfx([string]$ExePath, [int]$TimeoutSec = 20) {
     return @{ Process = $proc; TimedOut = $timedOut; ExitCode = $(if ($proc.HasExited) { $proc.ExitCode } else { $null }) }
 }
 
+$script:OriginalLocalAppData = $env:LOCALAPPDATA
 Write-Log "Vane Windows E2E 开始，产物目录 $ArtifactDir"
 Write-Log ("OS={0} USER={1}" -f [System.Environment]::OSVersion.VersionString, $env:USERNAME)
 
@@ -209,14 +210,17 @@ Invoke-Logged 'sfx-unit-tests' {
     if ($LASTEXITCODE -ne 0) { throw 'cargo test -p vane-sfx 失败' }
 }
 
+# SFX 实证会改写 LOCALAPPDATA；npm 在 Windows 上会把它当缓存根，必须还原。
+$env:LOCALAPPDATA = $script:OriginalLocalAppData
+
 # ---------- Playwright 前端 ----------
 Invoke-Logged 'playwright-ui' {
-    if (-not (Test-Path -LiteralPath 'scripts/e2e/node_modules/playwright')) {
-        npm --prefix scripts/e2e install
-        if ($LASTEXITCODE -ne 0) { throw '安装 Playwright 失败' }
-    }
     Push-Location scripts/e2e
     try {
+        if (-not (Test-Path -LiteralPath 'node_modules/playwright')) {
+            npm ci
+            if ($LASTEXITCODE -ne 0) { throw '安装 Playwright 失败' }
+        }
         npx playwright install chromium
         if ($LASTEXITCODE -ne 0) { throw '安装 Chromium 失败' }
     } finally {
@@ -235,7 +239,12 @@ Invoke-Logged 'bombadil-windows-probe' {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $npmOut = npm --prefix scripts/e2e install @antithesishq/bombadil@0.9.0 --no-save 2>&1 | Out-String
+        Push-Location scripts/e2e
+        try {
+            $npmOut = npm install @antithesishq/bombadil@0.9.0 --no-save 2>&1 | Out-String
+        } finally {
+            Pop-Location
+        }
         Set-Content -LiteralPath $probeLog -Value $npmOut -Encoding utf8
         $bin = Join-Path $root 'scripts\e2e\node_modules\.bin\bombadil.cmd'
         $linuxNote = '官方发行仅提供 linux-x64 与 darwin-aarch64 二进制，探索任务改在 ubuntu-latest job 执行。'

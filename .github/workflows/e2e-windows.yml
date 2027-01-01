@@ -73,6 +73,7 @@ jobs:
         run: |
           npm --prefix crates/app/ui ci
           npm --prefix crates/app/ui run build
+          npm --prefix scripts/e2e ci
 
       - name: 运行 Windows E2E
         shell: pwsh
