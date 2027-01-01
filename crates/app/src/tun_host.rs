@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -37,6 +37,10 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// 单条连接完成握手的上限。超时只丢弃该连接，不阻塞 accept 循环。
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// 握手单行上限。合法 hello 只有几十个字节；超长行直接丢弃，避免恶意连接撑爆内存。
+const HANDSHAKE_LINE_MAX: usize = 4096;
+/// 尚未通过口令校验的并发握手上限。超限立即拒绝，不排队，避免占满后堵住合法助手。
+const MAX_UNAUTH_HANDSHAKES: usize = 8;
 
 /// 通道上的一帧消息：请求（有 `cmd`）、应答（有 `id` + `ok`）或事件（有 `event`）。
 #[derive(Serialize, Deserialize, Default)]
@@ -75,6 +79,7 @@ pub struct TunHost {
     listener: StdMutex<Option<std::net::TcpListener>>,
     connected: AtomicBool,
     server_started: AtomicBool,
+    unauth_handshakes: AtomicUsize,
     next_id: AtomicU64,
     writer: Mutex<Option<OwnedWriteHalf>>,
     pending: StdMutex<HashMap<u64, oneshot::Sender<Frame>>>,
@@ -101,6 +106,7 @@ impl TunHost {
             listener: StdMutex::new(listener),
             connected: AtomicBool::new(false),
             server_started: AtomicBool::new(false),
+            unauth_handshakes: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
             writer: Mutex::new(None),
             pending: StdMutex::new(HashMap::new()),
@@ -196,8 +202,34 @@ impl TunHost {
         }
     }
 
+    fn try_begin_unauth(&self) -> bool {
+        loop {
+            let current = self.unauth_handshakes.load(Ordering::SeqCst);
+            if current >= MAX_UNAUTH_HANDSHAKES {
+                return false;
+            }
+            if self
+                .unauth_handshakes
+                .compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return true;
+            }
+        }
+    }
+
+    fn end_unauth(&self) {
+        self.unauth_handshakes.fetch_sub(1, Ordering::SeqCst);
+    }
+
     async fn handle_incoming(&self, stream: tokio::net::TcpStream) {
-        let Some((write_half, lines)) = handshake(stream, &self.token).await else {
+        if !self.try_begin_unauth() {
+            tracing::warn!("未认证握手并发已达上限，拒绝连接");
+            return;
+        }
+        let handshake_result = handshake(stream, &self.token).await;
+        self.end_unauth();
+        let Some((write_half, lines)) = handshake_result else {
             tracing::warn!("忽略无法识别的本地连接");
             return;
         };
@@ -370,15 +402,66 @@ async fn handshake(
 )> {
     let _ = stream.set_nodelay(true);
     let (read_half, write_half) = stream.into_split();
-    let mut lines = BufReader::new(read_half).lines();
-    let hello = tokio::time::timeout(HANDSHAKE_TIMEOUT, lines.next_line()).await;
+    let mut reader = BufReader::new(read_half);
+    let hello = tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        read_limited_line(&mut reader, HANDSHAKE_LINE_MAX),
+    )
+    .await;
     match hello {
-        Ok(Ok(Some(line))) if handshake_ok(&line, token) => Some((write_half, lines)),
+        Ok(Ok(Some(line))) if handshake_ok(&line, token) => Some((write_half, reader.lines())),
         _ => None,
     }
 }
 
+async fn read_limited_line<R>(reader: &mut R, max: usize) -> std::io::Result<Option<String>>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return if buf.is_empty() {
+                Ok(None)
+            } else {
+                String::from_utf8(buf)
+                    .map(Some)
+                    .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+            };
+        }
+        if let Some(pos) = available.iter().position(|&byte| byte == b'\n') {
+            if buf.len() + pos > max {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "握手行超过长度上限",
+                ));
+            }
+            buf.extend_from_slice(&available[..pos]);
+            reader.consume(pos + 1);
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+            return String::from_utf8(buf)
+                .map(Some)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error));
+        }
+        if buf.len() + available.len() > max {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "握手行超过长度上限",
+            ));
+        }
+        buf.extend_from_slice(available);
+        let consumed = available.len();
+        reader.consume(consumed);
+    }
+}
+
 fn handshake_ok(line: &str, token: &str) -> bool {
+    if line.len() > HANDSHAKE_LINE_MAX {
+        return false;
+    }
     serde_json::from_str::<Frame>(line)
         .map(|frame| {
             frame
@@ -442,17 +525,7 @@ fn write_token_file(token: &str) -> Result<PathBuf, String> {
 }
 
 fn restrict_token_file(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("限制提权口令文件权限失败: {e}"))?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-    }
-    Ok(())
+    vane_core_manager::restrict_to_owner(path).map_err(|e| format!("限制提权口令文件权限失败: {e}"))
 }
 
 fn read_token_file(path: &Path) -> Result<String, String> {
@@ -719,7 +792,7 @@ where
 mod tests {
     use super::*;
     use std::fs;
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn sandbox(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("vane-tun-host-{}-{tag}", std::process::id()));
@@ -745,9 +818,24 @@ mod tests {
         let token = format!("{}{}", nonce(), nonce());
         let path = write_token_file(&token).unwrap();
         assert!(path.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "口令文件在 Unix 上应为 0600");
+        }
         let loaded = read_token_file(&path).unwrap();
         assert_eq!(loaded, token);
         assert!(!path.exists(), "读出口令后应删除临时文件");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn token_file_windows_acl_keeps_owner_readable() {
+        let token = format!("{}{}", nonce(), nonce());
+        let path = write_token_file(&token).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), token);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
@@ -853,5 +941,131 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("合法助手被未认证的停滞连接堵住，未能在 1 秒内完成握手");
+    }
+
+    #[tokio::test]
+    async fn oversized_handshake_line_is_rejected() {
+        let host = TunHost::new();
+        host.start_server().expect("提权通道应能启动");
+        let port = host.port;
+
+        let mut attacker = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let mut payload = vec![b'a'; HANDSHAKE_LINE_MAX + 8];
+        payload.push(b'\n');
+        attacker.write_all(&payload).await.unwrap();
+        attacker.flush().await.unwrap();
+
+        let mut buf = [0u8; 8];
+        let closed = tokio::time::timeout(Duration::from_secs(1), attacker.read(&mut buf)).await;
+        assert!(
+            matches!(closed, Ok(Ok(0)) | Ok(Err(_))),
+            "超长握手行应被丢弃并关闭连接: {closed:?}"
+        );
+        assert!(!host.is_ready(), "超长行不得完成握手");
+
+        let mut helper = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let hello = serde_json::to_string(&Frame {
+            hello: Some(host.token.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+        helper
+            .write_all(format!("{hello}\n").as_bytes())
+            .await
+            .unwrap();
+        helper.flush().await.unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        while tokio::time::Instant::now() < deadline {
+            if host.is_ready() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("超长握手行之后合法助手仍应能完成握手");
+    }
+
+    async fn wait_until_ready(host: &TunHost) -> bool {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        while tokio::time::Instant::now() < deadline {
+            if host.is_ready() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    async fn helper_hello(port: u16, token: &str) -> tokio::net::TcpStream {
+        let mut helper = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let hello = serde_json::to_string(&Frame {
+            hello: Some(token.to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+        helper
+            .write_all(format!("{hello}\n").as_bytes())
+            .await
+            .unwrap();
+        helper.flush().await.unwrap();
+        helper
+    }
+
+    #[tokio::test]
+    async fn unauth_handshake_limit_rejects_excess_without_blocking_helper() {
+        let host = TunHost::new();
+        host.start_server().expect("提权通道应能启动");
+        let port = host.port;
+
+        let mut stalled = Vec::new();
+        for _ in 0..MAX_UNAUTH_HANDSHAKES {
+            stalled.push(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let mut extra = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        extra.write_all(b"{}\n").await.ok();
+        let mut buf = [0u8; 8];
+        let closed = tokio::time::timeout(Duration::from_millis(500), extra.read(&mut buf)).await;
+        assert!(
+            matches!(closed, Ok(Ok(0)) | Ok(Err(_))),
+            "超过未认证并发上限的连接应被立即拒绝: {closed:?}"
+        );
+        assert!(!host.is_ready());
+
+        // 腾出一个未认证名额后，合法助手必须仍能在短时间内完成握手。
+        drop(stalled.pop());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _helper = helper_hello(port, &host.token).await;
+        assert!(
+            wait_until_ready(&host).await,
+            "超限拒绝之后，合法助手不得被未认证连接堵住"
+        );
+        drop(stalled);
+    }
+
+    #[tokio::test]
+    async fn stalled_handshakes_below_limit_do_not_block_helper() {
+        let host = TunHost::new();
+        host.start_server().expect("提权通道应能启动");
+        let port = host.port;
+        let mut stalled = Vec::new();
+        for _ in 0..(MAX_UNAUTH_HANDSHAKES - 1) {
+            stalled.push(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _helper = helper_hello(port, &host.token).await;
+        assert!(
+            wait_until_ready(&host).await,
+            "未认证连接未达上限时，合法助手应立即完成握手"
+        );
+        drop(stalled);
     }
 }

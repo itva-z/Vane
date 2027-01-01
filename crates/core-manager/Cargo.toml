@@ -24,8 +24,12 @@ tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 # Job Object：应用被强杀/崩溃时一并结束内核子进程，避免残留占用代理端口。
+# Security / Authorization：运行期明文配置与提权口令文件的单用户 DACL。
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }

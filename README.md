@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File scripts/fetch-kernels.ps1
 ## 数据与安全边界
 
 - 数据目录为 `%APPDATA%\Vane`：SQLite 数据库 + Windows DPAPI 加密的 `secrets.dat`，可用 `VANE_DATA_DIR` 重定向。
-- 内核配置含节点凭据明文，写入 `%APPDATA%\Vane\configs\<内核 id>-current.json`，停止代理时删除；同目录的 `runtime-config.yaml` 已脱敏，供诊断页查看。需要更强隔离时自行限制该目录权限。
+- 内核配置含节点凭据明文，写入 `%APPDATA%\Vane\configs\<内核 id>-current.json`，落盘后收紧为当前用户 / SYSTEM / Administrators 的保护 DACL（剥离继承），停止代理时删除；同目录的 `runtime-config.yaml` 已脱敏，供诊断页查看。
 - 前端 CSP 为 `default-src 'self'`，仅放行 Tauri IPC，开发态由 `devCsp` 放行 Vite HMR。
 - 启动内核前校验二进制路径必须位于安装目录 `kernels/` 或为随包内核，否则改回随包内核并记录告警。
 

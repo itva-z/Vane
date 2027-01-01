@@ -560,16 +560,19 @@ fn sync_geo_assets(
     Ok(copied)
 }
 
-/// 配置文件安全边界说明（不做 ACL 收紧）。
+/// 收紧内核配置文件权限：Windows 上写保护 DACL（当前用户 + SYSTEM + Administrators，
+/// 剥离继承），Unix 上改为 `0600`。
 ///
-/// 配置含节点凭据明文，落盘位置优先 `%APPDATA%\Vane\configs`（用户私有目录，
-/// 默认 ACL 仅当前用户 + SYSTEM + Administrators 可访问）。
-///
-/// 历史实现曾调用 `icacls /inheritance:r /grant:r Administrators:F SYSTEM:F` 收紧 ACL，
-/// 但会剥掉当前用户权限，导致内核进程读不到配置直接退出（且应用自身无法再写入/修复）。
-/// 该操作不可逆且需管理员才能恢复，故移除；安全边界改由目录位置 + README 说明保证。
-fn tighten_config_acl(_path: &std::path::Path) {
-    // no-op：见上方说明。保留函数签名以便未来换成安全的实现（如创建时指定 DACL）。
+/// 配置含节点凭据明文。历史 `icacls` 实现只授 Administrators/SYSTEM，会剥掉当前
+/// 用户，导致内核读不到配置；这里必须保留当前用户，失败只告警，不阻断启动。
+fn tighten_config_acl(path: &std::path::Path) {
+    if let Err(error) = crate::file_acl::restrict_to_owner(path) {
+        tracing::warn!(
+            target: "manager",
+            "收紧配置文件 ACL 失败: {}: {error}",
+            path.display()
+        );
+    }
 }
 
 /// 清理上次运行残留的内核配置（崩溃/强杀后下次启动兜底）。
@@ -657,6 +660,19 @@ mod tests {
         assert!(!config_dir.join("GeoIP.dat").exists());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tighten_config_acl_keeps_owner_writable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mihomo-current.json");
+        std::fs::write(&path, b"{\"password\":\"secret\"}").unwrap();
+        super::tighten_config_acl(&path);
+        std::fs::write(&path, b"{\"password\":\"rotated\"}").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\"password\":\"rotated\"}"
+        );
     }
 
     #[test]
