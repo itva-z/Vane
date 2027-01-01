@@ -1,14 +1,25 @@
 //! 网络变化与系统唤醒的纯判定逻辑（可单测，不依赖 Tauri/AppState）。
 //!
 //! Windows 上监听网卡事件需要窗口消息钩子或 IP Helper 回调；这里改用低成本轮询：
-//! 每 5 秒比较一次「活动接口 + IPv4 地址」指纹，并用单调时钟与墙上时钟的偏差
-//! 识别休眠唤醒（唤醒后墙上时钟会跳走一大段，单调时钟不会）。
+//! 每 5 秒比较一次「活动接口 + IPv4 地址」指纹，并用时钟跳变识别休眠唤醒。
+//!
+//! Linux/macOS 上 `Instant` 休眠期间通常暂停，墙上时钟继续走，两者差值会拉开。
+//! Windows 上 `Instant` 基于 `QueryPerformanceCounter`，休眠期间也会前进，差值
+//! 往往几乎不变；这时改看单轮轮询里任一把时钟是否走出了远超 5 秒间隔的一大段。
+//! 墙上时钟几毫秒到一两秒的 NTP 回拨很常见，只有回拨达到阈值才当作时间跳变。
 
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
-/// 墙上时钟比单调时钟多走超过该秒数，视为休眠唤醒/时间跳变。
-const WAKE_JUMP_SECS: i64 = 5;
+/// 墙上时钟与单调时钟走过的秒数之差达到该值，视为休眠唤醒/时间跳变。
+/// 同时用作墙上时钟回拨阈值：小于该值的 NTP 微调不触发。
+const WAKE_JUMP_SECS: u64 = 5;
+
+/// 单轮轮询里墙上时钟或单调时钟前进达到该秒数，视为休眠唤醒。
+///
+/// 轮询间隔是 [`SCAN_INTERVAL`]（5 秒）。20 秒相对该间隔有足够余量，普通调度
+/// 抖动（十几秒）不会误报；Windows 休眠唤醒后两把时钟一起跳过这段时间则会命中。
+const WAKE_POLL_GAP_SECS: u64 = 20;
 
 /// 活动网络指纹：接口名 + IPv4 地址，排序去重后拼接。
 ///
@@ -43,21 +54,36 @@ pub(crate) fn current_fingerprint() -> String {
 
 /// 是否发生了休眠唤醒（或系统时间被大幅调整）。
 ///
-/// `prev_mono`/`now_mono` 是 `Instant`，休眠期间通常不前进；`prev_wall`/`now_wall`
-/// 是 `SystemTime`，休眠期间照常前进。两者差值超过阈值即判定唤醒。
+/// `prev_mono`/`now_mono` 是 `Instant`；`prev_wall`/`now_wall` 是 `SystemTime`。
+/// 命中任一条件即判定唤醒：
+/// - 墙上时钟回拨 ≥ [`WAKE_JUMP_SECS`]；
+/// - 两把时钟走过的秒数之差 ≥ [`WAKE_JUMP_SECS`]（Linux/macOS 休眠时单调时钟暂停）；
+/// - 单轮墙上时钟增量或单调时钟增量 ≥ [`WAKE_POLL_GAP_SECS`]（Windows QPC 休眠时两把时钟一起前进）。
 pub(crate) fn woke_from_sleep(
     prev_mono: Instant,
     prev_wall: SystemTime,
     now_mono: Instant,
     now_wall: SystemTime,
 ) -> bool {
-    let mono = now_mono.saturating_duration_since(prev_mono).as_secs() as i64;
-    let wall = match now_wall.duration_since(prev_wall) {
-        Ok(delta) => delta.as_secs() as i64,
-        // 系统时间被往回拨（唤醒后对时、手动改表）：同样需要重新体检。
-        Err(_) => return true,
-    };
-    (wall - mono).abs() >= WAKE_JUMP_SECS
+    let mono_secs = now_mono.saturating_duration_since(prev_mono).as_secs();
+    match now_wall.duration_since(prev_wall) {
+        Ok(wall) => {
+            let wall_secs = wall.as_secs();
+            if wall_secs.abs_diff(mono_secs) >= WAKE_JUMP_SECS {
+                return true;
+            }
+            wall_secs >= WAKE_POLL_GAP_SECS || mono_secs >= WAKE_POLL_GAP_SECS
+        }
+        Err(rollback) => {
+            // 系统时间被大幅往回拨（唤醒后对时、手动改表）：需要重新体检。
+            // 几毫秒到一两秒的 NTP 校时回拨直接忽略。
+            if rollback.duration().as_secs() >= WAKE_JUMP_SECS {
+                return true;
+            }
+            // 小幅回拨仍可能叠上 Windows 休眠：单调时钟会走出一大段。
+            mono_secs >= WAKE_POLL_GAP_SECS
+        }
+    }
 }
 
 /// 轮询间隔。5 秒足够在 Wi-Fi 切换后察觉，又不会带来可感知的 CPU 开销。
@@ -78,6 +104,13 @@ mod tests {
 
     fn v6(name: &str, ip: Ipv6Addr) -> (String, IpAddr) {
         (name.into(), IpAddr::V6(ip))
+    }
+
+    fn clocks() -> (Instant, SystemTime) {
+        (
+            Instant::now(),
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1_000),
+        )
     }
 
     #[test]
@@ -108,32 +141,96 @@ mod tests {
     }
 
     #[test]
-    fn detects_wake_from_clock_jump() {
-        let mono = Instant::now();
-        let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
-
-        // 正常轮询：两种时钟走过的时间一致。
+    fn normal_five_second_poll_does_not_count_as_wake() {
+        let (mono, wall) = clocks();
         assert!(!woke_from_sleep(
             mono,
             wall,
             mono + Duration::from_secs(5),
             wall + Duration::from_secs(5),
         ));
+    }
 
-        // 休眠 10 分钟：单调时钟几乎没走，墙上时钟跳了一大段。
+    #[test]
+    fn modest_scheduling_delay_does_not_count_as_wake() {
+        let (mono, wall) = clocks();
+        for delay in [10_u64, 12, 15] {
+            assert!(
+                !woke_from_sleep(
+                    mono,
+                    wall,
+                    mono + Duration::from_secs(delay),
+                    wall + Duration::from_secs(delay),
+                ),
+                "delay={delay}s should stay below the {WAKE_POLL_GAP_SECS}s poll-gap threshold"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_qpc_sleep_with_both_clocks_advancing_counts_as_wake() {
+        let (mono, wall) = clocks();
+        // Windows 上 Instant 走 QPC，休眠期间墙上时钟与单调时钟一起前进。
+        for gap in [25_u64, 600] {
+            assert!(
+                woke_from_sleep(
+                    mono,
+                    wall,
+                    mono + Duration::from_secs(gap),
+                    wall + Duration::from_secs(gap),
+                ),
+                "both clocks advancing {gap}s should count as sleep/wake"
+            );
+        }
+    }
+
+    #[test]
+    fn wall_clock_jump_with_paused_monotonic_clock_counts_as_wake() {
+        let (mono, wall) = clocks();
+        // Linux/macOS：休眠期间单调时钟几乎不走，墙上时钟跳过 ≥ 5 秒。
+        assert!(woke_from_sleep(
+            mono,
+            wall,
+            mono + Duration::from_secs(2),
+            wall + Duration::from_secs(7),
+        ));
         assert!(woke_from_sleep(
             mono,
             wall,
             mono + Duration::from_secs(2),
             wall + Duration::from_secs(602),
         ));
+    }
 
-        // 系统时间被往回拨。
-        assert!(woke_from_sleep(
-            mono,
-            wall,
-            mono + Duration::from_secs(2),
-            wall - Duration::from_secs(10),
-        ));
+    #[test]
+    fn small_wall_clock_rollback_does_not_count_as_wake() {
+        let (mono, wall) = clocks();
+        for rollback in [1_u64, 2] {
+            assert!(
+                !woke_from_sleep(
+                    mono,
+                    wall,
+                    mono + Duration::from_secs(5),
+                    wall - Duration::from_secs(rollback),
+                ),
+                "NTP-style rollback of {rollback}s should be ignored"
+            );
+        }
+    }
+
+    #[test]
+    fn large_wall_clock_rollback_counts_as_wake() {
+        let (mono, wall) = clocks();
+        for rollback in [5_u64, 10] {
+            assert!(
+                woke_from_sleep(
+                    mono,
+                    wall,
+                    mono + Duration::from_secs(2),
+                    wall - Duration::from_secs(rollback),
+                ),
+                "rollback of {rollback}s should count as a clock jump"
+            );
+        }
     }
 }
