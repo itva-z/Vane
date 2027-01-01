@@ -32,12 +32,13 @@ fi
 echo "  全部已镜像"
 
 echo "==> 前端门禁：typecheck + lint"
-if [ -d crates/app/ui/node_modules ]; then
-    ( cd crates/app/ui && npm run --silent typecheck )
-    ( cd crates/app/ui && npm run --silent lint )
-else
-    echo "  ! 未安装前端依赖，跳过（npm --prefix crates/app/ui ci）" >&2
+if [ ! -d crates/app/ui/node_modules ]; then
+    echo "错误：缺少前端依赖 crates/app/ui/node_modules，无法执行 typecheck/lint。" >&2
+    echo "      请先运行: npm --prefix crates/app/ui ci" >&2
+    exit 1
 fi
+( cd crates/app/ui && npm run --silent typecheck )
+( cd crates/app/ui && npm run --silent lint )
 
 echo "==> 错误码一致性（用到的 code 必须在 error.rs 的 CODE_TABLE 里登记）"
 python3 - <<'PYCODE'

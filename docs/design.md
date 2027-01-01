@@ -84,7 +84,7 @@ WebRTC 不修改浏览器策略或注册表。TUN 模式下可对 STUN/TURN UDP 
 
 ## 构建、测试与发布
 
-工具链由 `rust-toolchain.toml` 固定。提交前运行 `bash scripts/check.sh`（前端 typecheck/lint、格式、Clippy、workspace 测试、app 库编译门禁）；真机验收见 [testing.md](testing.md)，打包见 [packaging.md](packaging.md)。
+工具链由 `rust-toolchain.toml` 固定。提交前运行 `bash scripts/check.sh`（前端 typecheck/lint、格式、Clippy、workspace 测试、app 库编译门禁）；功能地图与真机验收见 [testing.md](testing.md)，打包见 [packaging.md](packaging.md)。
 
 `scripts/package.ps1` 完成前端构建、Release 编译、组装、ZIP 与 SHA-256。目标机器需要 WebView2 Runtime；`kernels/` 至少含 `mihomo.exe`，TUN 还需 `wintun.dll`。
 
