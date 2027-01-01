@@ -252,7 +252,7 @@ pub async fn download_package(
     http: &reqwest::Client,
     url: &str,
     dest: &Path,
-    on_progress: &mut dyn FnMut(UpdateProgress),
+    on_progress: &mut (dyn FnMut(UpdateProgress) + Send),
 ) -> Result<()> {
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -283,7 +283,7 @@ async fn download_package_round(
     url: &str,
     dest: &Path,
     part: &Path,
-    on_progress: &mut dyn FnMut(UpdateProgress),
+    on_progress: &mut (dyn FnMut(UpdateProgress) + Send),
 ) -> Result<()> {
     let resume_from = if part.exists() {
         tokio::fs::metadata(part)
@@ -384,7 +384,7 @@ pub async fn stage_with_progress<F>(
     mut on_progress: F,
 ) -> Result<PathBuf>
 where
-    F: FnMut(UpdateProgress),
+    F: FnMut(UpdateProgress) + Send,
 {
     let mut throttle = ProgressThrottle::new(PROGRESS_MIN_INTERVAL);
     let mut emit = |progress: UpdateProgress| {
@@ -418,7 +418,7 @@ async fn stage_inner<F>(
     emit: &mut F,
 ) -> Result<()>
 where
-    F: FnMut(UpdateProgress),
+    F: FnMut(UpdateProgress) + Send,
 {
     emit(UpdateProgress::new(UpdateStage::Downloading, 0, None));
     download_package(http, &release.asset_url, archive, emit).await?;
@@ -480,7 +480,7 @@ pub async fn stage_with_fallback<F>(
     mut on_progress: F,
 ) -> Result<PathBuf>
 where
-    F: FnMut(UpdateProgress),
+    F: FnMut(UpdateProgress) + Send,
 {
     let mut last = None;
     for (index, client) in clients.iter().enumerate() {
