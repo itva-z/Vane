@@ -193,34 +193,46 @@ async fn system_proxy_check(state: &AppState) -> CheckItem {
     }
 }
 
+pub(crate) async fn runtime_watch_input(state: &AppState) -> crate::sysproxy_watch::WatchInput {
+    let (running, tun) = {
+        let plan = state.active_plan.lock().await;
+        (plan.is_some(), plan.as_ref().is_some_and(|plan| plan.tun))
+    };
+    crate::sysproxy_watch::WatchInput {
+        running,
+        tun,
+        auto_on_connect: crate::proxy_settings::auto_on_connect(&state.db),
+        owned: crate::proxy_settings::is_owned(&state.db).unwrap_or(false),
+    }
+}
+
+pub(crate) async fn runtime_sysproxy_alert(state: &AppState) -> Option<CheckItem> {
+    let item = sysproxy_takeover_check(state).await;
+    (item.status != CheckStatus::Ok).then_some(item)
+}
+
 /// 连接了但没接管系统代理：浏览器不会走本应用，表现是"连上了但上不了网"。
 async fn sysproxy_takeover_check(state: &AppState) -> CheckItem {
-    let owned = crate::proxy_settings::is_owned(&state.db).unwrap_or(false);
-    let running = state.active_plan.lock().await.is_some();
-    if !running || owned {
-        return CheckItem {
+    let input = runtime_watch_input(state).await;
+    match crate::sysproxy_watch::evaluate(input) {
+        crate::sysproxy_watch::WatchAlert::Clear => CheckItem {
             id: "sysproxy_takeover",
             title: "系统代理接管",
             status: CheckStatus::Ok,
-            detail: "无需处理".into(),
+            detail: if !input.auto_on_connect && input.running {
+                "自动接管已关闭，系统代理由你自己管理".into()
+            } else {
+                "无需处理".into()
+            },
             fix_label: None,
-        };
-    }
-    if !crate::proxy_settings::auto_on_connect(&state.db) {
-        return CheckItem {
+        },
+        crate::sysproxy_watch::WatchAlert::Hijacked => CheckItem {
             id: "sysproxy_takeover",
-            title: "系统代理接管",
-            status: CheckStatus::Ok,
-            detail: "自动接管已关闭，系统代理由你自己管理".into(),
-            fix_label: None,
-        };
-    }
-    CheckItem {
-        id: "sysproxy_takeover",
-        title: "系统代理没有接管",
-        status: CheckStatus::Warn,
-        detail: "浏览器等软件不会走本应用，表现是连上了但上不了网".into(),
-        fix_label: Some("接管"),
+            title: "系统代理没有接管",
+            status: CheckStatus::Warn,
+            detail: "浏览器等软件不会走本应用，表现是连上了但上不了网".into(),
+            fix_label: Some("接管"),
+        },
     }
 }
 

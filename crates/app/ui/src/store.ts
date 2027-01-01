@@ -414,6 +414,7 @@ export async function refreshStatus(silent = true) {
     state.sysProxyPort = snap.system_proxy.port;
     state.traffic = snap.traffic;
     state.trafficTotals = snap.traffic_totals;
+    mergeSysproxyAlert(snap.sysproxy_alert);
   } catch (error) {
     if (request !== statusRequest) return;
     state.statusError = errorText(error);
@@ -565,6 +566,23 @@ export async function refreshIssues() {
   } catch (error) {
     showNotice(`自检失败：${errorText(error)}`, "error");
   }
+}
+
+function mergeSysproxyAlert(alert: CheckItem | null) {
+  const rest = state.issues.filter((item) => item.id !== "sysproxy_takeover");
+  const next = alert ? [...rest, alert] : rest;
+  const unchanged =
+    next.length === state.issues.length &&
+    next.every((item, index) => {
+      const current = state.issues[index];
+      return (
+        current.id === item.id &&
+        current.status === item.status &&
+        current.detail === item.detail &&
+        current.fix_label === item.fix_label
+      );
+    });
+  if (!unchanged) state.issues = next;
 }
 
 /** 保存节点选择。抽屉和节点页共用，失败时保留原选择。 */

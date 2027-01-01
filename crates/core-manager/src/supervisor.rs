@@ -8,7 +8,7 @@ use crate::process_guard::ProcessGuard;
 use anyhow::Result;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -61,6 +61,8 @@ struct Shared {
     crash: std::sync::Mutex<CrashReport>,
     /// 停止信号：打断退避睡眠，让 stop() 不必等满整个退避窗口。
     stop_notify: Notify,
+    /// 当前内核 PID：普通模式来自子进程，TUN 模式来自提权助手回传。0 表示未知。
+    pid: AtomicU32,
 }
 
 /// 启动握手信号：分两段反馈，避免 UAC 交互吃掉「就绪」超时预算。
@@ -151,6 +153,7 @@ impl Supervisor {
                 runtime: Mutex::new(None),
                 crash: std::sync::Mutex::new(CrashReport::default()),
                 stop_notify: Notify::new(),
+                pid: AtomicU32::new(0),
             }),
         }
     }
@@ -224,6 +227,7 @@ impl Supervisor {
         if let Some(runtime) = runtime {
             stop_runtime(runtime).await;
         }
+        self.shared.pid.store(0, Ordering::SeqCst);
     }
 
     /// 探测当前进程是否存活（用于状态展示）。
@@ -239,10 +243,17 @@ impl Supervisor {
         host.running().await
     }
 
+    /// 当前内核 PID。TUN 模式下来自助手协议，拿不到时返回 None，调用方不得据此误杀启动。
+    pub fn pid(&self) -> Option<u32> {
+        let pid = self.shared.pid.load(Ordering::SeqCst);
+        (pid != 0).then_some(pid)
+    }
+
     /// 拉起一次进程：本地子进程（采集日志）或交给宿主。
     async fn open(&self) -> Result<Runtime> {
         if let Some(host) = &self.host {
             let pid = host.start(&self.bin_path, &self.args).await?;
+            self.shared.pid.store(pid, Ordering::SeqCst);
             tracing::info!(target: "supervisor", "内核已交由提权助手托管（pid {pid}）");
             return Ok(Runtime::Host(Arc::clone(host)));
         }
@@ -254,6 +265,9 @@ impl Supervisor {
             .spawn()
             .map_err(|e| anyhow::anyhow!("无法启动 {}: {e}", self.bin_path.display()))?;
         // 应用被强杀时 Child 不会析构，kill_on_drop 失效；Job Object 由系统兜底。
+        if let Some(pid) = child.id() {
+            self.shared.pid.store(pid, Ordering::SeqCst);
+        }
         let guard = child.id().map(ProcessGuard::attach).unwrap_or_default();
         // 日志采集：stdout/stderr → tracing（设计文档 §7 日志中心）
         if let Some(out) = child.stdout.take() {
@@ -416,6 +430,7 @@ impl Supervisor {
                     Some(Runtime::Local(kernel)) => match kernel.child.try_wait() {
                         Ok(Some(status)) => {
                             guard.take();
+                            self.shared.pid.store(0, Ordering::SeqCst);
                             return ExitInfo {
                                 detail: format!("exit={status}"),
                                 code: status.code(),
@@ -442,6 +457,7 @@ impl Supervisor {
             if let Some(host) = host {
                 if !host.running().await {
                     self.shared.runtime.lock().await.take();
+                    self.shared.pid.store(0, Ordering::SeqCst);
                     return ExitInfo {
                         detail: "host-exit".into(),
                         code: None,

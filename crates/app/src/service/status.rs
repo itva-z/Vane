@@ -18,6 +18,8 @@ pub struct RuntimeSnapshotDto {
     pub system_proxy: super::sysproxy::SystemProxyDto,
     pub traffic: TrafficRate,
     pub traffic_totals: TrafficTotals,
+    /// 运行中系统代理被改写时的提醒；正常时为空。不触发自动写回。
+    pub sysproxy_alert: Option<crate::doctor::CheckItem>,
 }
 
 /// 聚合快照组装：状态分量失败时整体失败（前端沿用原有降级语义），
@@ -40,6 +42,7 @@ pub(crate) async fn runtime_snapshot_inner(state: &AppState) -> Result<RuntimeSn
         },
         traffic,
         traffic_totals: state.sites.totals(),
+        sysproxy_alert: crate::doctor::runtime_sysproxy_alert(state).await,
     })
 }
 

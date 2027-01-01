@@ -105,6 +105,8 @@ pub struct AppState {
     pub secrets_available: std::sync::atomic::AtomicBool,
     /// 系统代理快照缓存（注册表读每 2 秒一次太频繁）。
     pub sysproxy_cache: crate::ttl_cache::TtlCache<sysproxy::Sysproxy>,
+    /// 上一轮 5 秒巡检是否发现系统代理被外部改写；只用于避免重复打日志。
+    pub sysproxy_hijacked: std::sync::atomic::AtomicBool,
     /// 内核配置代次：每次成功热加载一份新配置就 +1。
     ///
     /// 换线的热加载发生在 `lifecycle` 之外，提交 `active_plan` 在锁内；光凭
@@ -239,6 +241,7 @@ pub fn init(diagnostics: crate::diagnostics::DiagnosticLog) -> Result<AppState, 
         net_wake: Arc::new(tokio::sync::watch::channel(0u64).0),
         secrets_available: std::sync::atomic::AtomicBool::new(secrets_available),
         sysproxy_cache: crate::ttl_cache::TtlCache::new(std::time::Duration::from_secs(3)),
+        sysproxy_hijacked: std::sync::atomic::AtomicBool::new(false),
         config_epoch: std::sync::atomic::AtomicU64::new(0),
         stale_build_cache: crate::ttl_cache::TtlCache::new(std::time::Duration::from_secs(10)),
         startup_cleanup: crate::startup_cleanup::StartupCleanupGate::done(),

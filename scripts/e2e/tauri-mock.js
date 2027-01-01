@@ -107,6 +107,7 @@
       system_proxy: { enable: false, host: "127.0.0.1", port: 7890, bypass: "" },
       traffic: { down_bps: 0, up_bps: 0 },
       traffic_totals: { down_bytes: 0, up_bytes: 0 },
+      sysproxy_alert: null,
     }),
     proxy_status: () => status,
     list_kernels: () => [{ id: "mihomo", registered: true, version: "e2e", bin_path: "kernels/mihomo.exe" }],
